@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.8.5
+// @version      0.8.6
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -630,19 +630,10 @@
 	var PANEL_ATTRIBUTE = `data-${SCRIPT_ID}-panel`;
 	var YOUTUBE_TABS_ID = `${SCRIPT_ID}-youtube-tabs`;
 	var TAB_CLASS = `${SCRIPT_ID}-tab`;
-	function handleTabKeys(event, tablist, select) {
-		const buttons = [...tablist.querySelectorAll("[role=\"tab\"]")];
-		const index = buttons.indexOf(document.activeElement);
-		if (index < 0) return;
-		let next;
-		if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
-		else if (event.key === "ArrowLeft") next = (index + buttons.length - 1) % buttons.length;
-		else if (event.key === "Home") next = 0;
-		else if (event.key === "End") next = buttons.length - 1;
-		else return;
+	function releaseFocusOnPress(event) {
 		event.preventDefault();
-		select(buttons[next]);
-		buttons[next].focus();
+		const focused = document.activeElement;
+		if (focused && focused !== document.body) focused.blur();
 	}
 	function createYoutubePanels({ labels, onTitleChange }) {
 		let selection = initialPanelSelection;
@@ -695,10 +686,7 @@
 			const tablist = document.createElement("div");
 			tablist.id = YOUTUBE_TABS_ID;
 			tablist.setAttribute("role", "tablist");
-			tablist.addEventListener("keydown", (event) => handleTabKeys(event, tablist, (button) => {
-				const panel = panels.find((entry) => tabButtons.get(entry.element) === button);
-				if (panel) select(panel);
-			}));
+			tablist.addEventListener("mousedown", releaseFocusOnPress);
 			return tablist;
 		}
 		function buildTab(panel) {
@@ -719,7 +707,6 @@
 				if (button.title !== title) button.title = title;
 				const selected = panel.element === selection.selected;
 				button.setAttribute("aria-selected", String(selected));
-				button.tabIndex = selected ? 0 : -1;
 			}
 		}
 		function syncRow(inner) {
@@ -1140,7 +1127,7 @@
 			button.addEventListener("click", () => switchTab(tabName));
 			tabs.appendChild(button);
 		}
-		tabs.addEventListener("keydown", (event) => handleTabKeys(event, tabs, (button) => switchTab(button.dataset.tab)));
+		tabs.addEventListener("mousedown", releaseFocusOnPress);
 		const body = document.createElement("div");
 		body.id = `${SCRIPT_ID}-body`;
 		const commentsPane = document.createElement("div");
@@ -1210,7 +1197,6 @@
 		state.root.querySelectorAll(`.${SCRIPT_ID}-tab`).forEach((button) => {
 			const selected = button.dataset.tab === tabName;
 			button.setAttribute("aria-selected", String(selected));
-			button.tabIndex = selected ? 0 : -1;
 		});
 		state.root.querySelectorAll(`.${SCRIPT_ID}-pane`).forEach((pane) => {
 			pane.dataset.active = String(pane.dataset.tab === tabName);

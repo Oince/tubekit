@@ -14,19 +14,10 @@ export const PANEL_ATTRIBUTE = `data-${SCRIPT_ID}-panel`;
 export const YOUTUBE_TABS_ID = `${SCRIPT_ID}-youtube-tabs`;
 const TAB_CLASS = `${SCRIPT_ID}-tab`;
 
-export function handleTabKeys(event, tablist, select) {
-  const buttons = [...tablist.querySelectorAll('[role="tab"]')];
-  const index = buttons.indexOf(document.activeElement);
-  if (index < 0) return;
-  let next;
-  if (event.key === 'ArrowRight') next = (index + 1) % buttons.length;
-  else if (event.key === 'ArrowLeft') next = (index + buttons.length - 1) % buttons.length;
-  else if (event.key === 'Home') next = 0;
-  else if (event.key === 'End') next = buttons.length - 1;
-  else return;
+export function releaseFocusOnPress(event) {
   event.preventDefault();
-  select(buttons[next]);
-  buttons[next].focus();
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) focused.blur();
 }
 
 export function createYoutubePanels({ labels, onTitleChange }) {
@@ -90,10 +81,7 @@ export function createYoutubePanels({ labels, onTitleChange }) {
     const tablist = document.createElement('div');
     tablist.id = YOUTUBE_TABS_ID;
     tablist.setAttribute('role', 'tablist');
-    tablist.addEventListener('keydown', (event) => handleTabKeys(event, tablist, (button) => {
-      const panel = panels.find((entry) => tabButtons.get(entry.element) === button);
-      if (panel) select(panel);
-    }));
+    tablist.addEventListener('mousedown', releaseFocusOnPress);
     return tablist;
   }
 
@@ -116,7 +104,6 @@ export function createYoutubePanels({ labels, onTitleChange }) {
       if (button.title !== title) button.title = title;
       const selected = panel.element === selection.selected;
       button.setAttribute('aria-selected', String(selected));
-      button.tabIndex = selected ? 0 : -1;
     }
   }
 

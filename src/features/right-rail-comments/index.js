@@ -3,7 +3,7 @@ import { createCommentsFollower } from './comments-follower.js';
 import { SCRIPT_ID } from './constants.js';
 import { ACTIVE_CLASS, HELD, HELD_CLASS, RELEASED, initialLifecycle, mountFailed, step } from './lifecycle.js';
 import { addStyles } from './styles.js';
-import { FILL_CLASS, YOUTUBE_TABS_ID, createYoutubePanels, handleTabKeys } from './youtube-panels.js';
+import { FILL_CLASS, YOUTUBE_TABS_ID, createYoutubePanels, releaseFocusOnPress } from './youtube-panels.js';
 import {
   SCREEN_ATTRIBUTES,
   WATCH_HIDDEN_ATTRIBUTE,
@@ -155,7 +155,7 @@ function buildRoot() {
     tabs.appendChild(button);
   }
 
-  tabs.addEventListener('keydown', (event) => handleTabKeys(event, tabs, (button) => switchTab(button.dataset.tab)));
+  tabs.addEventListener('mousedown', releaseFocusOnPress);
 
   const body = document.createElement('div');
   body.id = `${SCRIPT_ID}-body`;
@@ -240,7 +240,6 @@ function switchTab(tabName, options = {}) {
   state.root.querySelectorAll(`.${SCRIPT_ID}-tab`).forEach((button) => {
     const selected = button.dataset.tab === tabName;
     button.setAttribute('aria-selected', String(selected));
-    button.tabIndex = selected ? 0 : -1;
   });
   state.root.querySelectorAll(`.${SCRIPT_ID}-pane`).forEach((pane) => {
     pane.dataset.active = String(pane.dataset.tab === tabName);

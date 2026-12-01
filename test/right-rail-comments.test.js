@@ -441,18 +441,49 @@ test('booting off the watch page ignores DOM changes, then builds the panel on /
   expect(document.querySelector('#tubekit-root')).toBeTruthy();
 });
 
-test('keyboard arrows wrap and Home/End activate and focus the target tab', async () => {
+test('the tab buttons leave arrow keys, Home and End to YouTube and have no tabindex of their own', async () => {
   const { document } = await setup();
   document.querySelector('#tubekit-comments-tab').focus();
-  for (const [key, expected] of [['ArrowRight', 'related'], ['ArrowRight', 'comments'],
-    ['ArrowLeft', 'related'], ['Home', 'comments'], ['End', 'related']]) {
+  expect([...document.querySelectorAll('#tubekit-tabs [role="tab"]')].map(button => button.hasAttribute('tabindex'))).toStrictEqual([false, false]);
+  for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
     document.activeElement.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
-    expect(selected(document)).toBe(expected);
-    expect(document.activeElement.dataset.tab).toBe(expected);
-    expect(document.querySelectorAll('[role="tab"][tabindex="0"]').length).toBe(1);
+    expect(event.defaultPrevented).toBe(false);
+    expect(selected(document)).toBe('comments');
+    expect(document.activeElement.dataset.tab).toBe('comments');
   }
+});
+
+test('pressing a tab button releases whatever holds keyboard focus and never takes it, and the click still switches the tab', async () => {
+  const { document } = await setup();
+  const press = (element) => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    element.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    element.click();
+  };
+  const comments = document.querySelector('#tubekit-comments-tab');
+  const related = document.querySelector('#tubekit-related-tab');
+  comments.focus();
+  press(related);
+  expect(selected(document)).toBe('related');
+  expect(document.activeElement).toBe(document.body);
+
+  const player = document.querySelector('#movie_player');
+  player.tabIndex = -1;
+  player.focus();
+  press(comments);
+  expect(selected(document)).toBe('comments');
+  expect(document.activeElement).toBe(document.body);
+
+  const search = document.createElement('input');
+  document.body.append(search);
+  search.focus();
+  expect(document.activeElement).toBe(search);
+  press(related);
+  expect(selected(document)).toBe('related');
+  expect(document.activeElement).toBe(document.body);
+  expect(related.hasAttribute('tabindex')).toBe(false);
 });
 
 test('a YouTube panel keeps the right column box of the comments panel, and closing it shows the comments panel again', async () => {
@@ -1976,7 +2007,7 @@ describe('YouTube panels fill the place of the held comments panel', () => {
     expect(tabSelected()).toBe('Chat');
     expect(markOf(chat.chat)).toBe('shown');
     expect(markOf(info.panel)).toBe('hidden');
-    expect(tabs().map(tab => tab.tabIndex)).toStrictEqual([0, -1]);
+    expect(tabs().map(tab => tab.hasAttribute('tabindex'))).toStrictEqual([false, false]);
   });
 
   test('hidden panels stay laid out so that they still count as open', async () => {
@@ -2157,7 +2188,7 @@ describe('YouTube panels fill the place of the held comments panel', () => {
     expect(tabSelected()).toBe('Chat');
   });
 
-  test('arrow keys, Home and End move between the tabs like the comments panel tabs', async () => {
+  test('the tab buttons leave arrow keys, Home and End to YouTube, and pressing one releases keyboard focus', async () => {
     await setup();
     addEngagement({ title: 'One' });
     addEngagement({ title: 'Two' });
@@ -2165,22 +2196,29 @@ describe('YouTube panels fill the place of the held comments panel', () => {
     await settle();
     clickTab('One');
     tabs()[0].focus();
-    const press = (key) => row().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    const expectTab = (name) => {
-      expect(tabSelected()).toBe(name);
-      expect(document.activeElement.textContent).toBe(name);
-      expect(tabs().filter(tab => tab.tabIndex === 0)).toHaveLength(1);
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(tabSelected()).toBe('One');
+    }
+    expect(tabs().map(tab => tab.hasAttribute('tabindex'))).toStrictEqual([false, false, false]);
+    const press = (button) => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      button.click();
     };
-    press('ArrowRight');
-    expectTab('Two');
-    press('End');
-    expectTab('Three');
-    press('ArrowRight');
-    expectTab('One');
-    press('ArrowLeft');
-    expectTab('Three');
-    press('Home');
-    expectTab('One');
+    tabs()[0].focus();
+    press(tabs()[1]);
+    expect(tabSelected()).toBe('Two');
+    expect(document.activeElement).toBe(document.body);
+    const search = document.createElement('input');
+    document.body.append(search);
+    search.focus();
+    press(tabs()[0]);
+    expect(tabSelected()).toBe('One');
+    expect(document.activeElement).toBe(document.body);
   });
 
   test('YouTube panels keep the box of the comments panel in the two-column screen only', async () => {
