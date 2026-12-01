@@ -201,6 +201,10 @@ export function addStyles() {
       scrollbar-gutter: stable;
     }
 
+    #${SCRIPT_ID}-root[data-thin-scrollbar='true'] .${SCRIPT_ID}-pane {
+      scrollbar-width: thin;
+    }
+
     .${SCRIPT_ID}-pane[data-active='true'] {
       display: block;
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.8.6
+// @version      0.8.7
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -962,6 +962,10 @@
       scrollbar-gutter: stable;
     }
 
+    #${SCRIPT_ID}-root[data-thin-scrollbar='true'] .${SCRIPT_ID}-pane {
+      scrollbar-width: thin;
+    }
+
     .${SCRIPT_ID}-pane[data-active='true'] {
       display: block;
     }
@@ -1181,9 +1185,19 @@
 	function syncScrollbarInsets() {
 		const pane = state.activeTab === "comments" ? state.commentsPane : state.relatedPane;
 		if (!state.root || !pane || pane.offsetWidth === 0) return;
-		const scrollbar = Math.max(0, pane.offsetWidth - pane.clientWidth);
+		let scrollbar = measureScrollbar(pane);
+		if (setRootThinScrollbar(scrollbar > 0)) scrollbar = measureScrollbar(pane);
 		setRootVariable("pane-gutter", `${Math.max(0, SCROLLBAR_AREA_WIDTH - scrollbar)}px`);
 		setRootVariable("content-inset", `${Math.max(scrollbar, SCROLLBAR_AREA_WIDTH)}px`);
+	}
+	function measureScrollbar(pane) {
+		return Math.max(0, pane.offsetWidth - pane.clientWidth);
+	}
+	function setRootThinScrollbar(thin) {
+		const value = String(thin);
+		if (state.root.dataset.thinScrollbar === value) return false;
+		state.root.dataset.thinScrollbar = value;
+		return true;
 	}
 	function setRootVariable(name, value) {
 		const property = `--${SCRIPT_ID}-${name}`;

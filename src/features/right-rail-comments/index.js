@@ -220,9 +220,21 @@ function recordPaneScroll(event) {
 function syncScrollbarInsets() {
   const pane = state.activeTab === 'comments' ? state.commentsPane : state.relatedPane;
   if (!state.root || !pane || pane.offsetWidth === 0) return;
-  const scrollbar = Math.max(0, pane.offsetWidth - pane.clientWidth);
+  let scrollbar = measureScrollbar(pane);
+  if (setRootThinScrollbar(scrollbar > 0)) scrollbar = measureScrollbar(pane);
   setRootVariable('pane-gutter', `${Math.max(0, SCROLLBAR_AREA_WIDTH - scrollbar)}px`);
   setRootVariable('content-inset', `${Math.max(scrollbar, SCROLLBAR_AREA_WIDTH)}px`);
+}
+
+function measureScrollbar(pane) {
+  return Math.max(0, pane.offsetWidth - pane.clientWidth);
+}
+
+function setRootThinScrollbar(thin) {
+  const value = String(thin);
+  if (state.root.dataset.thinScrollbar === value) return false;
+  state.root.dataset.thinScrollbar = value;
+  return true;
 }
 
 function setRootVariable(name, value) {

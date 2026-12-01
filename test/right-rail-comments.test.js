@@ -540,6 +540,51 @@ test('panel root recomputes the scrollbar area when switching tabs', async () =>
   expect(root.style.getPropertyValue('--tubekit-content-inset')).toBe('14px');
 });
 
+test('panel root marks a thin scrollbar only when the pane scrollbar takes space', async () => {
+  const { document } = await setup();
+  const root = document.querySelector('#tubekit-root');
+  let scrollbar = 0;
+  const proto = HTMLElement.prototype;
+  stubProperty(proto, 'offsetWidth', { get() { return this.classList.contains('tubekit-pane') ? 320 + scrollbar : 0; } });
+  stubProperty(proto, 'clientWidth', { get() { return this.classList.contains('tubekit-pane') ? 320 : 0; } });
+  window.dispatchEvent(new Event('resize'));
+  await advance(300);
+  expect(root.dataset.thinScrollbar).toBe('false');
+  scrollbar = 16;
+  window.dispatchEvent(new Event('resize'));
+  await advance(300);
+  expect(root.dataset.thinScrollbar).toBe('true');
+  scrollbar = 0;
+  window.dispatchEvent(new Event('resize'));
+  await advance(300);
+  expect(root.dataset.thinScrollbar).toBe('false');
+});
+
+test('panel root measures the scrollbar area after the thin scrollbar is applied', async () => {
+  const { document } = await setup();
+  const root = document.querySelector('#tubekit-root');
+  const proto = HTMLElement.prototype;
+  stubProperty(proto, 'offsetWidth', {
+    get() {
+      if (!this.classList.contains('tubekit-pane')) return 0;
+      return 320 + (root.dataset.thinScrollbar === 'true' ? 10 : 16);
+    },
+  });
+  stubProperty(proto, 'clientWidth', { get() { return this.classList.contains('tubekit-pane') ? 320 : 0; } });
+  window.dispatchEvent(new Event('resize'));
+  await advance(300);
+  expect(root.dataset.thinScrollbar).toBe('true');
+  expect(root.style.getPropertyValue('--tubekit-pane-gutter')).toBe('4px');
+  expect(root.style.getPropertyValue('--tubekit-content-inset')).toBe('14px');
+});
+
+test('panes get the standard thin scrollbar only while the root marks it', async () => {
+  const { document } = await setup();
+  const css = document.getElementById('tubekit-styles').textContent;
+  expect(css).toMatch(/#tubekit-root\[data-thin-scrollbar='true'\] \.tubekit-pane \{[^}]*scrollbar-width: thin;/);
+  expect(css.match(/scrollbar-width/g)).toHaveLength(1);
+});
+
 test('selected tab survives leaving and re-entering the layout on the same video', async () => {
   const { document, watch } = await setup();
   document.querySelector('#tubekit-related-tab').click();

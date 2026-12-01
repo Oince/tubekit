@@ -45,6 +45,7 @@ TUBEKIT_SHOTS=$S/after npm run e2e
 - 너비는 `resize <너비> <높이>`로 바꾼다.
 - 다크 모드는 `set-color-scheme dark` 뒤 `reload`해야 YouTube 화면에 반영된다. 되돌릴 때는 `clear-color-scheme` 뒤 `reload`한다.
 - 세션은 Chrome·WebKit 모두 오버레이 스크롤바로 뜬다.
+- 실제 Windows PC의 Chrome(158)은 늘 보이며 자리를 차지하는 15~16px 스크롤바다(2026-12-01 확인). 맥의 세션에서는 재현되지 않는다.
 - 모바일 화면(`m.youtube.com`)은 `iphone.json`으로 연다. User-Agent가 세션을 열 때부터 들어가므로 YouTube가 바로 모바일 페이지를 내려준다.
 
 ## 페이지 조작
