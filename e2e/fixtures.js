@@ -16,7 +16,24 @@ export function environmentError(reason) {
   return new Error(`${ENV_PREFIX}${reason}`);
 }
 
+async function expectDeviceScrollbar(page, testInfo) {
+  const expected = testInfo.project.metadata.scrollbar;
+  const width = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;width:100px;height:100px;overflow:scroll';
+    document.documentElement.append(probe);
+    const width = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    return width;
+  });
+  if ((expected === 'space') !== (width > 0)) {
+    const wanted = expected === 'space' ? 'a scrollbar that takes space' : 'an overlay scrollbar';
+    throw new Error(`Device setup: ${testInfo.project.name} expects ${wanted}, but the session's scrollbar takes ${width}px`);
+  }
+}
+
 async function runInitScripts(page, testInfo, { tubekit }) {
+  await expectDeviceScrollbar(page, testInfo);
   for (const script of testInfo.project.metadata.initPage) {
     if (script.endsWith(TUBEKIT_SCRIPT) && !tubekit) continue;
     await require(script).default({ page });

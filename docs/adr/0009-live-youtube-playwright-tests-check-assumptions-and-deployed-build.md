@@ -5,13 +5,13 @@ Vitest 테스트(`test/`, 실행 단위 286개, 1.5초)는 jsdom의 가짜 YouTu
 그래서 Vitest 테스트는 지우지 않고 그대로 둔다. `npm test`는 빠르고 결과가 일정한 관문으로 남아 경합 상황과 상태 규칙을 맡는다. 여기에 실시간 youtube.com을 상대로 하는 Playwright 테스트 층을 더하고, 명령은 `npm test`와 따로 `npm run e2e`로 둔다. 이 층이 담는 것은 둘이다.
 
 - **YouTube 가정 확인**(`e2e/youtube-assumptions.spec.js`): Vitest가 흉내 낸 YouTube의 모양과 동작은 대부분 `src/core/youtube.js` 어댑터에 모인 가정이다. 그중 고정 시나리오가 확인하지 못하는 가정만, Tubekit을 넣지 않은 실제 YouTube에서 지금도 사실인지 확인한다. 흉내는 계속 쓰고, 흉내가 실제와 같은지는 실제 대상에 대한 작은 테스트로 확인하는 contract test의 처방이다. 깨지면 고정 시나리오가 반드시 실패하는 가정(플레이어 위치, 2열 표시, 오른쪽 열 구조, 화질 기능, YouTube 패널 닫기 등)은 시나리오가 함께 확인하므로 따로 두지 않는다. 남는 것은 셋이다. 시나리오가 일으키지 않는 장면(홈 이동, 광고, 쇼츠 목록에서 열기, 주소가 먼저 바뀌고 페이지가 따라오는 순서, iPhone의 화질·쇼츠 이동 신호), 겉으로 드러나지 않는 스타일 기대값, 그리고 다른 신호나 대체 경로가 받쳐 주어 하나가 깨져도 시나리오가 통과하는 가정(페이지 이동 신호, 뒤로 가기 신호, 전체화면 표시, YouTube 패널 요청 신호 등)이다. 테스트 이름에는 대응하는 어댑터 함수·상수 이름이나 기능 id를 넣어, 깨졌을 때 고칠 곳이 이름에서 드러나게 한다.
-- **고정 검증 시나리오**(`e2e/<기능 id>.spec.js`): AGENTS.md의 "3. 검증"에서 손으로 하던 확인을, 빌드된 `tubekit.user.js`를 주입한 실제 YouTube에서 자동으로 돈다. 데스크톱 1440px, 2열 경계 999/1000px과 스크롤바 겹침, 극장 모드·전체화면, YouTube 패널과 YouTube 패널 탭, iPad 가로·세로, iPhone과 데스크톱의 쇼츠 화면 진입, 영상 회전, 화질 자동 선택이 든다. 다크 모드, 로그인이 필요한 것(댓글 작성), 광고 중 동작은 넣지 않는다. 광고는 원할 때 띄울 수 없어 Vitest가 맡는다.
+- **고정 검증 시나리오**(`e2e/<기능 id>.spec.js`): AGENTS.md의 "3. 검증"에서 손으로 하던 확인을, 빌드된 `tubekit.user.js`를 주입한 실제 YouTube에서 자동으로 돈다. 데스크톱 1440px, 2열 경계(오버레이 스크롤바 기기는 999/1000px, Windows Chrome은 1014/1015px)와 스크롤바 겹침, 극장 모드·전체화면, YouTube 패널과 YouTube 패널 탭, iPad 가로·세로, iPhone과 데스크톱의 쇼츠 화면 진입, 영상 회전, 화질 자동 선택이 든다. 다크 모드, 로그인이 필요한 것(댓글 작성), 광고 중 동작은 넣지 않는다. 광고는 원할 때 띄울 수 없어 Vitest가 맡는다.
 
 판정은 명시적 확인과 위치·크기 수치로만 한다. 기준 스크린샷과의 픽셀 비교나 구조 스냅숏 비교는 쓰지 않는다. 추천·댓글·썸네일·광고가 매번 달라 맞지 않고, 기준이 다시 "저장 시점의 YouTube"가 되기 때문이다. 스크린샷은 사람이 볼 기록으로 장면마다 남긴다.
 
 흉내와 실제가 어긋나면 같은 작업에서 셋을 함께 고친다. YouTube 어댑터(또는 기능 코드), 그 가정을 흉내 낸 Vitest의 가짜 화면·가짜 플레이어, 그리고 어긋남을 알려 준 가정 확인 테스트나 고정 시나리오다. 흉내는 대부분 테스트 파일의 공용 준비 함수(예: `test/right-rail-comments.test.js`의 `setup()`)와 `test/helpers.js`의 `fakePlayer`에 모여 있어서 고치는 비용은 대개 몇 줄이다. 흉내가 너무 달라져 어떻게 맞출지 판단이 서지 않는 테스트만 지우고, 무엇을 지웠는지 보고한다.
 
-`@playwright/test`는 저장소 개발 의존성으로 들이고 정확한 버전으로 고정한다. 테스트 코드는 특정 버전의 사용법에 묶이기 때문이다. 손으로 하는 조작(ADR-0008)도 이 버전에 딸린 `npx playwright cli`로 해 두 검증이 같은 버전과 브라우저 빌드를 쓰고, 기기 조건은 `.playwright/`의 기기별 JSON 한 벌을 두 도구가 함께 쓴다. `playwright.config.mjs`가 그 JSON을 읽어 프로젝트 5개(`desktop-chrome`, `desktop-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`)를 만든다.
+`@playwright/test`는 저장소 개발 의존성으로 들이고 정확한 버전으로 고정한다. 테스트 코드는 특정 버전의 사용법에 묶이기 때문이다. 손으로 하는 조작(ADR-0008)도 이 버전에 딸린 `npx playwright cli`로 해 두 검증이 같은 버전과 브라우저 빌드를 쓰고, 기기 조건은 `.playwright/`의 기기별 JSON 한 벌을 두 도구가 함께 쓴다. `playwright.config.mjs`가 그 JSON을 읽어 프로젝트 5개(`windows-chrome`, `macbook-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`)를 만든다.
 
 ## Considered Options
 

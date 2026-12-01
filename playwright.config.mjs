@@ -2,17 +2,23 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from '@playwright/test';
 
-const DEVICE_DIR = resolve(import.meta.dirname, '.playwright');
+const ROOT = import.meta.dirname;
+const DEVICE_DIR = resolve(ROOT, '.playwright');
 
 const PROJECTS = [
-  { name: 'desktop-chrome', file: 'desktop-chrome.json' },
-  { name: 'desktop-safari', file: 'desktop-safari.json' },
-  { name: 'ipad-landscape', file: 'ipad-landscape.json' },
-  { name: 'ipad-portrait', file: 'ipad-portrait.json' },
-  { name: 'iphone', file: 'iphone.json' },
+  { name: 'windows-chrome', file: 'windows-chrome.json', scrollbar: 'space' },
+  { name: 'macbook-safari', file: 'macbook-safari.json', scrollbar: 'overlay' },
+  { name: 'ipad-landscape', file: 'ipad-landscape.json', scrollbar: 'overlay' },
+  { name: 'ipad-portrait', file: 'ipad-portrait.json', scrollbar: 'overlay' },
+  { name: 'iphone', file: 'iphone.json', scrollbar: 'overlay' },
 ];
 
-function project({ name, file }) {
+function launchOptions(options) {
+  if (!options?.executablePath) return options;
+  return { ...options, executablePath: resolve(ROOT, options.executablePath) };
+}
+
+function project({ name, file, scrollbar }) {
   const { browser } = JSON.parse(readFileSync(resolve(DEVICE_DIR, file), 'utf8'));
   return {
     name,
@@ -21,9 +27,10 @@ function project({ name, file }) {
       screenshot: 'only-on-failure',
       browserName: browser.browserName,
       ...browser.contextOptions,
-      launchOptions: browser.launchOptions,
+      launchOptions: launchOptions(browser.launchOptions),
     },
     metadata: {
+      scrollbar,
       contextOptions: browser.contextOptions,
       initPage: (browser.initPage || []).map(script => resolve(DEVICE_DIR, script)),
     },

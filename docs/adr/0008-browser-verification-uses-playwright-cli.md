@@ -15,8 +15,8 @@
 ## Consequences
 
 - Playwright의 주입은 문서 뼈대(`<html>`)가 생기기도 전에 실행되어 유저스크립트 관리자보다 이르다. 빌드를 그대로 넣으면 스타일을 붙일 곳이 없어 실패하므로, `tubekit.cjs`가 뼈대가 생긴 뒤 실행하도록 감싼다.
-- 화면 없는 Chrome의 기본 User-Agent(`HeadlessChrome`)에서는 YouTube가 라이브 채팅을 막으므로 `desktop-chrome.json`에 일반 Chrome User-Agent를 고정했다. Chrome 버전이 크게 오르면 맞춰야 한다.
-- 화면 없이 띄운 세션은 오버레이 스크롤바만 나온다. 사용자가 모든 기기에서 오버레이 스크롤바만 쓰기로 해서, 자리를 차지하는 스크롤바는 확인하지 않는다. CSS로 흉내 내면 YouTube의 2열 경계가 실제와 달라지므로(1014px에서도 2열) 필요해지면 macOS 설정에 맞춰 창을 띄워(`--headed`) 확인해야 한다.
+- 화면 없는 Chrome의 기본 User-Agent(`HeadlessChrome`)에서는 YouTube가 라이브 채팅을 막으므로 `windows-chrome.json`(당시 이름 `desktop-chrome.json`)에 일반 Chrome User-Agent를 고정했다. Chrome 버전이 크게 오르면 맞춰야 한다.
+- (ADR-0010으로 대체됨) 화면 없이 띄운 세션은 오버레이 스크롤바만 나온다. 사용자가 모든 기기에서 오버레이 스크롤바만 쓰기로 해서, 자리를 차지하는 스크롤바는 확인하지 않는다. CSS로 흉내 내면 YouTube의 2열 경계가 실제와 달라지므로(1014px에서도 2열) 필요해지면 macOS 설정에 맞춰 창을 띄워(`--headed`) 확인해야 한다.
   - 2026-12-01에 원격 Windows PC의 Chrome 158에서 따로 확인하니 Windows Chrome은 늘 보이며 자리를 차지하는 15~16px 스크롤바였다. 맥북은 평소 "스크롤할 때"(오버레이)다. 이번 확인은 원격 Windows PC에서 따로 했고 맥 세션에서 확인하는 규칙으로 두지 않았으므로 결정은 바뀌지 않는다.
 - WebKit은 실제 iOS Safari가 아니고 `navigator.maxTouchPoints`가 0이다. 실기기에서만 드러나는 문제는 여전히 사용자 확인이 필요하다.
 - 실제 Safari에 붙는 수단(`safari-mcp`)은 없어졌다.

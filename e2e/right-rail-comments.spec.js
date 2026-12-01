@@ -125,17 +125,19 @@ test.describe('right rail comments on desktop', { tag: TAGS.desktop }, () => {
     await shot('right-rail-comments-5-forward');
   });
 
-  test('the panel exists at 1000px and is absent at 999px, with the scrollbar areas apart', async ({ page, shot }) => {
+  test('the panel exists from a 1000px content width and is absent below it, with the scrollbar areas apart', async ({ page, shot }) => {
     await settledWatch(page, VIDEOS.general);
     await expect(root(page)).toBeVisible(PAGE_LOAD);
+    const pageScrollbar = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
+    const boundary = 1000 + pageScrollbar;
 
-    await page.setViewportSize({ width: 999, height: 900 });
+    await page.setViewportSize({ width: boundary - 1, height: 900 });
     await expect(watch(page)).not.toHaveAttribute(TWO_COLUMNS, /.*/);
     await expect(root(page)).toHaveCount(0);
     await expect(page.locator('ytd-comments#comments')).toHaveCount(1);
-    await shot('right-rail-comments-6-999px');
+    await shot(`right-rail-comments-6-${boundary - 1}px`);
 
-    for (const width of [1000, 1100, 1440]) {
+    for (const width of [boundary, 1100, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(watch(page)).toHaveAttribute(TWO_COLUMNS, /.*/);
       await expect(root(page)).toBeVisible();

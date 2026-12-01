@@ -9,7 +9,7 @@ description: npx playwright cli와 npm run e2e로 YouTube에서 Tubekit 빌드�
 
 ## 자동 테스트 실행
 
-- `npm run e2e`는 실시간 youtube.com을 상대로 `e2e/`의 YouTube 가정 확인과 고정 검증 시나리오를 돈다. `npm test`와 따로 돌고 분 단위로 걸린다. 설정은 `playwright.config.mjs`이고, 기기 조건은 아래 "세션 열기"의 `.playwright/` JSON을 읽어 프로젝트 5개(`desktop-chrome`, `desktop-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`)를 만든다.
+- `npm run e2e`는 실시간 youtube.com을 상대로 `e2e/`의 YouTube 가정 확인과 고정 검증 시나리오를 돈다. `npm test`와 따로 돌고 분 단위로 걸린다. 설정은 `playwright.config.mjs`이고, 기기 조건은 아래 "세션 열기"의 `.playwright/` JSON을 읽어 프로젝트 5개(`windows-chrome`, `macbook-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`)를 만든다.
 - 특정 기기만: `npm run e2e -- --project=ipad-landscape`. 특정 파일만: `npm run e2e -- e2e/right-rail-comments.spec.js`. 둘 다 함께 줄 수 있다.
 - 주입하는 빌드는 기본이 저장소의 `tubekit.user.js`다. 이전 빌드로 돌리려면 `TUBEKIT_BUILD=<이전 빌드 경로> npm run e2e`. 이전 빌드는 아래 "스크립트 주입"처럼 `git show`로 만든다. 코드를 고쳤으면 `npm run build`를 먼저 한다.
 - 장면 스크린샷은 `TUBEKIT_SHOTS` 폴더에 남는다(기본 `test-results/shots`). 수정 전후 비교는 폴더를 나눠 두 번 돌린다. 같은 장면은 두 폴더에서 같은 상대 경로가 된다.
@@ -25,10 +25,10 @@ TUBEKIT_SHOTS=$S/after npm run e2e
 
 ## 세션 열기
 
-- 기기별 설정 파일은 `.playwright/`에 기기 이름으로 있다(`iphone.json`, `ipad-landscape.json`, `desktop-safari.json` 등). 화면 크기·User-Agent·터치 같은 조건은 각 파일에 들어 있다.
-- 세션은 기기 설정 파일을 주어 이름을 붙여 연다. 예: `npx playwright cli -s=safari open --config=.playwright/desktop-safari.json "<영상 주소>"`. 설정 파일 없이 열지 않는다.
+- 기기별 설정 파일은 `.playwright/`에 기기 이름으로 있다(`iphone.json`, `ipad-landscape.json`, `macbook-safari.json` 등). 화면 크기·User-Agent·터치 같은 조건은 각 파일에 들어 있다.
+- 세션은 기기 설정 파일을 주어 이름을 붙여 연다. 예: `npx playwright cli -s=safari open --config=.playwright/macbook-safari.json "<영상 주소>"`. 설정 파일 없이 열지 않는다. 명령은 저장소 루트에서 실행한다(`windows-chrome.json`의 Chrome 경로가 저장소 루트 기준이다).
 - 세션은 기본으로 화면 없이(headless) 뜨고 프로필은 메모리에만 있다. 확장이 없어 AdGuard 설치본(실사용용 GitHub 배포본)이 적용되지 않는다. AdGuard 설정은 건드리지 않는다.
-- `desktop-chrome.json`은 시스템 Chrome을 쓴다. User-Agent를 일반 Chrome 값으로 고정해 두었다. 화면 없는 Chrome의 기본 값(`HeadlessChrome`)이면 YouTube가 라이브 채팅에 "이전 버전의 브라우저" 안내를 띄운다. Chrome 버전이 크게 오르면 이 값도 맞춘다.
+- `windows-chrome.json`은 맥에 설치된 시스템 Chrome을 Windows Chrome처럼 연다. User-Agent를 Windows Chrome 값으로 고정해 두었다. 화면 없는 Chrome의 기본 값(`HeadlessChrome`)이면 YouTube가 라이브 채팅에 "이전 버전의 브라우저" 안내를 띄운다. Chrome 버전이 크게 오르면 이 값도 맞춘다. Chrome은 `.playwright/windows-chrome.sh`를 거쳐 띄워 스크롤바를 고정한다(아래 "화면 조건 만들기").
 - Safari 자리(맥북·iPad·iPhone) 설정은 Playwright WebKit을 쓴다. WebKit은 Safari 엔진이지만 실제 Safari와 같지 않고, 터치를 켠 설정에서도 `navigator.maxTouchPoints`는 0이다.
 - `run-code`에 긴 코드를 줄 때는 `--filename`으로 파일을 넘기고, 값만 받을 때는 `--raw`를 붙인다.
 
@@ -44,8 +44,8 @@ TUBEKIT_SHOTS=$S/after npm run e2e
 
 - 너비는 `resize <너비> <높이>`로 바꾼다.
 - 다크 모드는 `set-color-scheme dark` 뒤 `reload`해야 YouTube 화면에 반영된다. 되돌릴 때는 `clear-color-scheme` 뒤 `reload`한다.
-- 세션은 Chrome·WebKit 모두 오버레이 스크롤바로 뜬다.
-- 실제 Windows PC의 Chrome(158)은 늘 보이며 자리를 차지하는 15~16px 스크롤바다(2026-12-01 확인). 맥의 세션에서는 재현되지 않는다.
+- 스크롤바는 기기 설정 파일이 정한다. `windows-chrome`은 맥의 "스크롤 막대 보기" 설정과 상관없이 늘 자리를 차지하는 15px 스크롤바로 뜬다. 실제 Windows PC의 Chrome(158)도 늘 보이며 자리를 차지하는 15~16px 스크롤바다(2026-12-01 확인). 나머지(WebKit) 세션은 맥 설정과 상관없이 오버레이로 뜬다.
+- `npm run e2e`는 테스트마다 세션의 스크롤바가 `playwright.config.mjs`에 적은 기기별 기대(자리 차지 / 오버레이)와 같은지 먼저 확인하고, 다르면 `Device setup:`으로 시작하는 메시지로 실패한다. 손으로 연 세션은 확인하지 않으므로 의심되면 `overflow:scroll` 요소의 `offsetWidth - clientWidth`를 재 본다.
 - 모바일 화면(`m.youtube.com`)은 `iphone.json`으로 연다. User-Agent가 세션을 열 때부터 들어가므로 YouTube가 바로 모바일 페이지를 내려준다.
 
 ## 페이지 조작

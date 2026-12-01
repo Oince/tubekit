@@ -14,20 +14,20 @@
 
 ## 사용 환경
 
-사용자가 쓰는 기기는 아래 4개다. 모든 기기를 맥에서 기기별 조건으로 연 브라우저 세션으로 갈음해 확인한다. 기기 조건은 `.playwright/`의 기기별 JSON 한 벌이고, `npx playwright cli`와 `npm run e2e`가 함께 쓴다. `npm run e2e`의 프로젝트 이름은 그 JSON 이름과 같다(`desktop-chrome`, `desktop-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`).
+사용자가 쓰는 기기는 아래 4개다. 모든 기기를 맥에서 기기별 조건으로 연 브라우저 세션으로 갈음해 확인한다. 기기 조건은 `.playwright/`의 기기별 JSON 한 벌이고, `npx playwright cli`와 `npm run e2e`가 함께 쓴다. `npm run e2e`의 프로젝트 이름은 그 JSON 이름과 같다(`windows-chrome`, `macbook-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`).
 
 | 기기 | 브라우저와 화면 |
 |---|---|
 | iPhone 17 Pro | Safari, 모바일 웹 `m.youtube.com`, 세로 402 CSS px, 터치 |
 | iPad Pro 11인치 (M2) | Safari, 데스크톱 화면 `www.youtube.com`, 가로 1194 / 세로 834 CSS px, 터치 |
-| 맥북 | Safari, 데스크톱 화면 `www.youtube.com` |
-| Windows PC | Chrome, 데스크톱 화면 `www.youtube.com` |
+| 맥북 | Safari, 데스크톱 화면 `www.youtube.com`, 오버레이 스크롤바 |
+| Windows PC | Chrome, 데스크톱 화면 `www.youtube.com`, 자리를 차지하는 스크롤바 |
 
-- 개발은 맥에서만 하므로 Windows의 Chrome도 맥에서 확인한다. 데스크톱 검증은 Safari와 Chrome을 모두 돌린다. 기본 너비는 1440px이다.
+- 맥에서는 Safari만, Chrome은 Windows에서만 쓴다. 개발은 맥에서만 하므로 Windows의 Chrome도 맥에서 Windows Chrome 조건(User-Agent, 스크롤바)으로 연 Chrome 세션으로 확인한다. 맥의 Chrome은 확인 대상이 아니다. Windows 글꼴과 글자 렌더링은 맥에서 재현되지 않는다. 데스크톱 검증은 맥북 Safari와 Windows Chrome을 모두 돌린다. 기본 너비는 1440px이다.
 - 터치 기기(iPad·iPhone)에서 생기는 문제는 마우스가 아니라 터치로 재현한다.
 - iPad 가로(1194px)는 2열 화면이라 댓글 패널이 적용되고 세로(834px)는 1열이라 적용되지 않는다. 화면 너비나 2열 화면에 닿는 변경은 iPad 가로·세로를 모두 확인한다.
-- 2열 경계에 닿는 변경은 창 너비 1000px 양쪽(예: 999px, 1000px)을 확인한다.
-- 스크롤바는 Windows PC의 Chrome만 자리를 차지하는 스크롤바이고, 맥북·iPad·iPhone은 오버레이 스크롤바다. 맥에서 여는 세션은 오버레이(또는 숨김)로 떠서 Windows Chrome의 스크롤바는 재현되지 않는다. 댓글 패널의 스크롤바 배치를 바꾸면 오른쪽 열이 화면 끝에 붙는 너비에서 페이지 스크롤바와 패널 스크롤바가 겹치지 않는지 본다.
+- 2열 경계는 스크롤바를 뺀 콘텐츠 폭 1000px이다. 2열 경계에 닿는 변경은 경계 양쪽을 확인한다. 오버레이 스크롤바 기기는 창 너비 999px·1000px, Windows Chrome은 15px 스크롤바만큼 밀린 1014px·1015px이다.
+- 스크롤바는 Windows PC의 Chrome만 자리를 차지하는 스크롤바이고, 맥북·iPad·iPhone은 오버레이 스크롤바다. 세션도 이에 맞춰, Windows Chrome 세션은 맥의 시스템 설정과 상관없이 늘 자리를 차지하는 15px 스크롤바로 뜨고 나머지 세션은 오버레이로 뜬다. `npm run e2e`는 세션이 기기에 맞는 스크롤바로 뜨지 않으면 `Device setup:`으로 시작하는 메시지로 실패한다. 댓글 패널의 스크롤바 배치를 바꾸면 오른쪽 열이 화면 끝에 붙는 너비에서 페이지 스크롤바와 패널 스크롤바가 겹치지 않는지 본다.
 
 ## 소스 구조와 기능 추가
 
@@ -72,6 +72,7 @@
 - 실패하면 자동 재시도에 기대지 말고 먼저 원인이 YouTube 탓인지 Tubekit 탓인지 분석한다.
   - YouTube 탓은 봇 확인 화면, 광고 시간 초과, 네트워크, 일시적 화면 실험처럼 다시 돌리면 사라질 수 있는 환경 문제다. 테스트는 이런 실패를 `YouTube environment:`로 시작하는 메시지로 낸다. 한 번 더 돌린 뒤 보고한다. 통과하면 통과로 보고하되 처음 실패한 원인을 함께 적는다. 또 실패하면 "검증하지 못함"으로 원인과 근거(화면, 기록)를 붙여 보고한다.
   - Tubekit 탓이면 2단계로 돌아가 고치고, 다시 돌려 통과한 뒤 보고한다.
+  - `Device setup:`으로 시작하는 실패는 세션이 기기 조건(스크롤바 등)대로 뜨지 않은 것이다. 다시 돌려도 사라지지 않으므로 `.playwright/`나 `playwright.config.mjs`를 고친다.
   - YouTube가 구조를 바꿔 가정이 깨진 것은 다시 돌려도 사라지지 않고 Tubekit이 따라가야 하므로 Tubekit 탓으로 분류한다. "소스 구조와 기능 추가"의 셋을 함께 고치는 규칙을 따른다.
 - 검증 결과(`npm run e2e`의 프로젝트별 성공/실패, 손으로 확인한 화면 크기·User-Agent별 성공/실패, 콘솔 오류 유무)를 사용자에게 보고한다. 하나라도 실패하면 완료로 보고하지 않고 2단계로 돌아간다.
 - 작업이 끝나면 수정 전후 비교를 스크린샷 또는 동영상으로 함께 보고한다. 1단계와 같은 조건에서 찍은 수정 전(이전 빌드)·수정 후 파일을 스크래치패드에 저장해 전체 경로를 알려 주고 `open`으로 열어 보여 준다.
