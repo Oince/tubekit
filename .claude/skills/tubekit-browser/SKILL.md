@@ -1,11 +1,27 @@
 ---
 name: tubekit-browser
-description: playwright-cli로 YouTube에서 Tubekit 빌드를 브라우저로 다루는 방법. 기기별 설정 파일로 세션 열기, 빌드 주입과 이전 빌드 넣기, 화면 너비·다크 모드·스크롤바 조건 만들기, 마우스·터치 조작과 광고 건너뛰기, 스크린샷, 작업 후 정리. Tubekit을 브라우저로 재현하거나 확인하려고 세션을 열기 전에 읽는다.
+description: playwright-cli와 npm run e2e로 YouTube에서 Tubekit 빌드를 브라우저로 다루는 방법. 자동 테스트 실행(기기별, 이전 빌드, 장면 스크린샷), 기기별 설정 파일로 세션 열기, 빌드 주입과 이전 빌드 넣기, 화면 너비·다크 모드·스크롤바 조건 만들기, 마우스·터치 조작과 광고 건너뛰기, 스크린샷과 동영상(mp4 변환, 좌우 붙이기), 작업 후 정리. Tubekit을 브라우저로 재현하거나 확인하려고 세션을 열거나 e2e를 돌리기 전에 읽는다.
 ---
 
 # Tubekit 브라우저 다루기
 
-`playwright-cli`로 YouTube에서 Tubekit을 브라우저로 다루는 방법이다. 명령 사용법은 `playwright-cli` 스킬이나 `playwright-cli <명령> --help`를 본다.
+`npm run e2e`(자동 테스트)와 `playwright-cli`(손으로 하는 조작)로 YouTube에서 Tubekit을 브라우저로 다루는 방법이다. `playwright-cli` 명령 사용법은 `playwright-cli` 스킬이나 `playwright-cli <명령> --help`를 본다.
+
+## 자동 테스트 실행
+
+- `npm run e2e`는 실시간 youtube.com을 상대로 `e2e/`의 YouTube 가정 확인과 고정 검증 시나리오를 돈다. `npm test`와 따로 돌고 분 단위로 걸린다. 설정은 `playwright.config.mjs`이고, 기기 조건은 아래 "세션 열기"의 `.playwright/` JSON을 읽어 프로젝트 5개(`desktop-chrome`, `desktop-safari`, `ipad-landscape`, `ipad-portrait`, `iphone`)를 만든다.
+- 특정 기기만: `npm run e2e -- --project=ipad-landscape`. 특정 파일만: `npm run e2e -- e2e/right-rail-comments.spec.js`. 둘 다 함께 줄 수 있다.
+- 주입하는 빌드는 기본이 저장소의 `tubekit.user.js`다. 이전 빌드로 돌리려면 `TUBEKIT_BUILD=<이전 빌드 경로> npm run e2e`. 이전 빌드는 아래 "스크립트 주입"처럼 `git show`로 만든다. 코드를 고쳤으면 `npm run build`를 먼저 한다.
+- 장면 스크린샷은 `TUBEKIT_SHOTS` 폴더에 남는다(기본 `test-results/shots`). 수정 전후 비교는 폴더를 나눠 두 번 돌린다. 같은 장면은 두 폴더에서 같은 상대 경로가 된다.
+
+```sh
+S=<스크래치패드>
+git show <이전 커밋>:tubekit.user.js > $S/before.user.js
+TUBEKIT_BUILD=$S/before.user.js TUBEKIT_SHOTS=$S/before npm run e2e
+TUBEKIT_SHOTS=$S/after npm run e2e
+```
+
+- 자동 재시도는 꺼져 있다. 실패 메시지가 `YouTube environment:`로 시작하면 환경 문제일 수 있으니 AGENTS.md "3. 검증"의 실패 처리를 따른다.
 
 ## 세션 열기
 
@@ -40,8 +56,32 @@ description: playwright-cli로 YouTube에서 Tubekit 빌드를 브라우저로 �
 - 광고가 재생되면 건너뛰기 버튼(`.ytp-skip-ad-button`, `.ytp-ad-skip-button-modern` 등)이 나타나는 즉시 누른다. YouTube는 실제 입력이 아닌 클릭을 무시하므로 `eval` 안의 `element.click()`으로는 넘어가지 않는다. `playwright-cli click`이나 `run-code`의 `locator.click()`으로 누른다.
 - 스크린샷은 `screenshot --filename=<절대 경로>`로 저장소 밖(스크래치패드 등)에도 바로 저장된다.
 
+## 동영상 찍기
+
+탭 전환, 영상 이동, 스크롤 위치 복원, 터치 반응, 깜빡임처럼 움직임·전환이 바뀐 장면의 전후 비교에 쓴다. 멈춘 화면의 배치·색은 스크린샷으로 충분하다.
+
+- 세션이 열린 상태에서 `playwright-cli -s=<세션> video-start <절대 경로>.webm`으로 시작하고 `video-stop`으로 끝낸다. 파일은 webm이다. 화면 크기는 기본으로 800x800 안에 맞춰지므로 필요하면 `--size 1280x720`을 준다(`--fps`도 있다).
+- `video-chapter <제목>`은 영상 안에 장면 표시를 넣는다. `video-show-actions`는 이후 조작마다 이름 표시를 화면에 겹친다. 조작 지점 사이를 움직이는 마우스 표시는 기본으로 켜져 있고(`--cursor pointer`), 끄려면 `--cursor none`을 준다. 녹화 시작 때부터 마우스 표시를 넣으려면 `video-start --cursor`를 쓴다(조작마다 800ms씩 늦어진다). 터치 반응을 보일 때는 `video-show-actions`를 켠다.
+- 이전·수정 빌드는 세션을 따로 열어(`TUBEKIT_BUILD`) 같은 조작을 같은 순서로 찍는다.
+- 맥에서 열리는 mp4로 바꾼다. 가로·세로가 홀수이면 인코딩이 실패하므로 `pad`를 붙인다.
+
+```sh
+ffmpeg -y -i before.webm -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -an before.mp4
+ffmpeg -y -i after.webm -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -an after.mp4
+```
+
+- 이전(왼쪽)·수정(오른쪽) 두 편을 좌우로 붙인 한 편으로 만든다. 두 영상의 높이가 같아야 하므로 같은 조건으로 찍는다.
+
+```sh
+ffmpeg -y -i before.mp4 -i after.mp4 -filter_complex "[0:v][1:v]hstack=inputs=2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart side-by-side.mp4
+open side-by-side.mp4
+```
+
+- 파일은 스크래치패드에 저장하고 전체 경로를 알려 준 뒤 `open`으로 연다.
+
 ## 작업 후 정리
 
 - 작업이 끝나면 `playwright-cli close-all`로 연 세션을 모두 닫고, `playwright-cli list`로 남은 세션이 없는지 확인한다. 사용자의 Chrome은 건드리지 않는다.
 - 스냅숏·콘솔 기록이 쌓이는 저장소 안 `.playwright-cli/`는 `trash`로 지운다.
+- `npm run e2e`를 돌렸다면 실행 산출물 `test-results/`와 `playwright-report/`도 `trash`로 지운다. 둘 다 git에서 제외되어 있다. 보고에 쓸 스크린샷은 `TUBEKIT_SHOTS`를 스크래치패드로 주어 그쪽에 남겼는지 먼저 확인한다.
 - 그 밖에 띄운 보조 프로세스도 종료한다.
