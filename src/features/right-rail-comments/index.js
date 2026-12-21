@@ -1,7 +1,7 @@
-import { createCommentsRegion, createRelatedRegion } from './borrowed-region.js';
+import { createCommentsRegion, createRelatedRegion, createVideoPreviewRegion } from './borrowed-region.js';
 import { createCommentsFollower } from './comments-follower.js';
 import { SCRIPT_ID } from './constants.js';
-import { ACTIVE_CLASS, HELD, HELD_CLASS, RELEASED, initialLifecycle, mountFailed, step } from './lifecycle.js';
+import { ACTIVE_CLASS, HELD, HELD_CLASS, RELEASED, SHOWN, initialLifecycle, mountFailed, step } from './lifecycle.js';
 import { addStyles } from './styles.js';
 import { FILL_CLASS, YOUTUBE_TABS_ID, createYoutubePanels, releaseFocusOnPress } from './youtube-panels.js';
 import {
@@ -41,6 +41,7 @@ const state = {
   relatedPane: null,
   commentsRegion: null,
   relatedRegion: null,
+  videoPreviewRegion: null,
   commentsFollower: null,
   activeTab: 'comments',
   scrollTop: { comments: 0, related: 0 },
@@ -151,7 +152,10 @@ function buildRoot() {
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', `${SCRIPT_ID}-${tabName}-pane`);
     button.textContent = text[tabName];
-    button.addEventListener('click', () => switchTab(tabName));
+    button.addEventListener('click', () => {
+      switchTab(tabName);
+      syncVideoPreview();
+    });
     tabs.appendChild(button);
   }
 
@@ -290,6 +294,16 @@ function observeSpecialPanels() {
   });
 }
 
+function shouldHostVideoPreview() {
+  return Boolean(state.root && state.lifecycle.phase === SHOWN && state.activeTab === 'related');
+}
+
+function syncVideoPreview() {
+  if (!state.videoPreviewRegion) return;
+  if (shouldHostVideoPreview()) state.videoPreviewRegion.take();
+  else state.videoPreviewRegion.restore();
+}
+
 function syncReplacedRelated() {
   if (!state.root?.isConnected || !state.relatedPane) return;
   const region = state.relatedRegion;
@@ -330,6 +344,7 @@ function mount(watch, initialTab) {
   const root = buildRoot();
   state.relatedRegion = createRelatedRegion(state.relatedPane, root);
   state.commentsRegion = createCommentsRegion(state.commentsPane, root);
+  state.videoPreviewRegion = createVideoPreviewRegion(state.relatedPane);
   state.commentsFollower = createCommentsFollower({ region: state.commentsRegion, watch });
   state.relatedRegion.take(watch, (related) => related.before(root));
 
@@ -353,6 +368,7 @@ function teardown() {
     ? comments.node : null;
   comments?.restore(state.watch, { videoId: pageVideoId(state.watch) });
   related?.restore(state.watch, { videoId: pageVideoId(state.watch), before: relatedBeforeComments });
+  state.videoPreviewRegion?.restore();
   state.root?.remove();
   document.documentElement.classList.remove(ACTIVE_CLASS, HELD_CLASS, FILL_CLASS);
 
@@ -362,6 +378,7 @@ function teardown() {
   state.relatedPane = null;
   state.commentsRegion = null;
   state.relatedRegion = null;
+  state.videoPreviewRegion = null;
   state.commentsFollower = null;
   state.videoId = null;
   state.watch = null;
@@ -408,6 +425,7 @@ function advanceLifecycle(facts = {}, { measurePanel = true } = {}) {
   state.lifecycle = next;
   forgetStalePanelSelection(observation.videoId);
   syncYoutubePanels(watch, next.phase, { ...observation, ...facts }, measured);
+  syncVideoPreview();
 }
 
 function evaluate() {
@@ -417,12 +435,13 @@ function evaluate() {
   if (state.root) {
     state.commentsFollower.refresh();
     syncReplacedRelated();
+    syncVideoPreview();
     syncScrollbarInsets();
   }
 }
 
 function isInsideAdoptedContent(node) {
-  return Boolean(state.commentsRegion?.contains(node) || state.relatedRegion?.contains(node));
+  return Boolean(state.commentsRegion?.contains(node) || state.relatedRegion?.contains(node) || state.videoPreviewRegion?.contains(node));
 }
 
 const isIrrelevantTarget = (node) => !node.isConnected || isInsideAdoptedContent(node) || youtubePanels.contains(node) || isPlayerArea(node);
@@ -434,7 +453,7 @@ const isOtherHiddenChange = (record) => (
 );
 
 const onlyIrrelevantChanges = (records) => records.every((record) => (
-  isIrrelevantTarget(record.target) || isOtherHiddenChange(record) || isOwnInsertion(record)
+  isIrrelevantTarget(record.target) || isOtherHiddenChange(record) || isOwnInsertion(record) || Boolean(state.videoPreviewRegion?.isOwnMove(record))
 ));
 
 function onAppMutations(records) {

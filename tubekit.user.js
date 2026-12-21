@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.8.7
+// @version      0.8.8
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -39,6 +39,7 @@
 	var RELATED_SELECTORS = ["#related", "ytd-watch-next-secondary-results-renderer#related"];
 	var COMMENTS_SELECTOR = "ytd-comments#comments";
 	var COMMENTS_HOME_SELECTOR = `${PRIMARY_SELECTOR} #below`;
+	var VIDEO_PREVIEW_SELECTOR = "#video-preview";
 	var PAGE_VIDEO_ID_ATTRIBUTE = "video-id";
 	var FULLSCREEN_ATTRIBUTE = "fullscreen";
 	var WATCH_HIDDEN_ATTRIBUTE = "hidden";
@@ -347,6 +348,14 @@
 		if (!secondaryInner) return null;
 		return [...secondaryInner.children].find((child) => child.matches(RELATED_SELECTORS.join(", "))) || null;
 	}
+	function findVideoPreview() {
+		const app = findApp();
+		if (!app) return null;
+		return [...app.children].find((child) => child.matches(VIDEO_PREVIEW_SELECTOR)) || null;
+	}
+	function supportsVideoPreviewAnchoring() {
+		return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("anchor-name", "--a") && CSS.supports("position-anchor", "--a") && CSS.supports("top", "anchor(top)") && CSS.supports("width", "anchor-size(width)");
+	}
 	var QUALITY_HEIGHT = {
 		highres: 4320,
 		hd2160: 2160,
@@ -496,6 +505,82 @@
 			fallbackHome: findSecondaryInner,
 			yieldsToYouTubeMoves: true
 		});
+	}
+	function createVideoPreviewRegion(pane) {
+		let node = null;
+		let marker = null;
+		let home = null;
+		let ownMoveNode = null;
+		let ownMoveMarker = null;
+		function forgetMemory() {
+			node = null;
+			marker = null;
+			home = null;
+		}
+		function markOwnMove(movedNode, movedMarker) {
+			ownMoveNode = movedNode;
+			ownMoveMarker = movedMarker;
+			queueMicrotask(() => {
+				if (ownMoveNode === movedNode) ownMoveNode = null;
+				if (ownMoveMarker === movedMarker) ownMoveMarker = null;
+			});
+		}
+		return {
+			contains(target) {
+				return Boolean(node && target && node.contains(target));
+			},
+			isOwnMove(record) {
+				if (record.type !== "childList" || !ownMoveNode && !ownMoveMarker) return false;
+				const nodes = [...record.addedNodes, ...record.removedNodes];
+				return nodes.length > 0 && nodes.every((item) => item === ownMoveNode || item === ownMoveMarker);
+			},
+			take() {
+				if (!supportsVideoPreviewAnchoring()) return null;
+				const found = findVideoPreview();
+				if (!found) return node && node.parentNode === pane ? node : null;
+				if (node && node !== found && node.parentNode === pane) node.remove();
+				const needsMarker = !marker?.isConnected;
+				const moveMarker = needsMarker ? document.createComment(`${SCRIPT_ID}:video-preview-home`) : marker;
+				markOwnMove(found, moveMarker);
+				if (needsMarker) {
+					home = found.parentNode;
+					marker = moveMarker;
+					found.parentNode.insertBefore(marker, found);
+				}
+				pane.appendChild(found);
+				node = found;
+				return found;
+			},
+			restore() {
+				const held = node;
+				const homeMarker = marker;
+				const homeParent = home;
+				forgetMemory();
+				if (!held) {
+					homeMarker?.remove();
+					return;
+				}
+				const replacement = findVideoPreview();
+				if (replacement) {
+					markOwnMove(held, homeMarker);
+					if (held !== replacement && held.parentNode === pane) held.remove();
+					homeMarker?.remove();
+					return;
+				}
+				if (held.parentNode !== pane) {
+					markOwnMove(null, homeMarker);
+					homeMarker?.remove();
+					return;
+				}
+				markOwnMove(held, homeMarker);
+				if (homeMarker?.isConnected) {
+					homeMarker.replaceWith(held);
+					return;
+				}
+				homeMarker?.remove();
+				(homeParent?.isConnected ? homeParent : findApp())?.appendChild(held);
+			}
+		};
 	}
 	var COMMENTS_CHECK_MS = 250;
 	function createCommentsFollower({ region, watch }) {
@@ -1031,6 +1116,7 @@
 		relatedPane: null,
 		commentsRegion: null,
 		relatedRegion: null,
+		videoPreviewRegion: null,
 		commentsFollower: null,
 		activeTab: "comments",
 		scrollTop: {
@@ -1128,7 +1214,10 @@
 			button.setAttribute("role", "tab");
 			button.setAttribute("aria-controls", `${SCRIPT_ID}-${tabName}-pane`);
 			button.textContent = text[tabName];
-			button.addEventListener("click", () => switchTab(tabName));
+			button.addEventListener("click", () => {
+				switchTab(tabName);
+				syncVideoPreview();
+			});
 			tabs.appendChild(button);
 		}
 		tabs.addEventListener("mousedown", releaseFocusOnPress);
@@ -1246,6 +1335,14 @@
 			subtree: true
 		});
 	}
+	function shouldHostVideoPreview() {
+		return Boolean(state.root && state.lifecycle.phase === "shown" && state.activeTab === "related");
+	}
+	function syncVideoPreview() {
+		if (!state.videoPreviewRegion) return;
+		if (shouldHostVideoPreview()) state.videoPreviewRegion.take();
+		else state.videoPreviewRegion.restore();
+	}
 	function syncReplacedRelated() {
 		if (!state.root?.isConnected || !state.relatedPane) return;
 		const region = state.relatedRegion;
@@ -1278,6 +1375,7 @@
 		const root = buildRoot();
 		state.relatedRegion = createRelatedRegion(state.relatedPane, root);
 		state.commentsRegion = createCommentsRegion(state.commentsPane, root);
+		state.videoPreviewRegion = createVideoPreviewRegion(state.relatedPane);
 		state.commentsFollower = createCommentsFollower({
 			region: state.commentsRegion,
 			watch
@@ -1303,6 +1401,7 @@
 			videoId: pageVideoId(state.watch),
 			before: relatedBeforeComments
 		});
+		state.videoPreviewRegion?.restore();
 		state.root?.remove();
 		document.documentElement.classList.remove(ACTIVE_CLASS, HELD_CLASS, FILL_CLASS);
 		state.generation += 1;
@@ -1311,6 +1410,7 @@
 		state.relatedPane = null;
 		state.commentsRegion = null;
 		state.relatedRegion = null;
+		state.videoPreviewRegion = null;
 		state.commentsFollower = null;
 		state.videoId = null;
 		state.watch = null;
@@ -1360,6 +1460,7 @@
 			...observation,
 			...facts
 		}, measured);
+		syncVideoPreview();
 	}
 	function evaluate() {
 		addStyles();
@@ -1368,16 +1469,17 @@
 		if (state.root) {
 			state.commentsFollower.refresh();
 			syncReplacedRelated();
+			syncVideoPreview();
 			syncScrollbarInsets();
 		}
 	}
 	function isInsideAdoptedContent(node) {
-		return Boolean(state.commentsRegion?.contains(node) || state.relatedRegion?.contains(node));
+		return Boolean(state.commentsRegion?.contains(node) || state.relatedRegion?.contains(node) || state.videoPreviewRegion?.contains(node));
 	}
 	var isIrrelevantTarget = (node) => !node.isConnected || isInsideAdoptedContent(node) || youtubePanels.contains(node) || isPlayerArea(node);
 	var isIdleOffWatch = () => !state.root && !isVideoPage();
 	var isOtherHiddenChange = (record) => record.type === "attributes" && record.attributeName === "hidden" && record.target !== state.watch;
-	var onlyIrrelevantChanges = (records) => records.every((record) => isIrrelevantTarget(record.target) || isOtherHiddenChange(record) || isOwnInsertion(record));
+	var onlyIrrelevantChanges = (records) => records.every((record) => isIrrelevantTarget(record.target) || isOtherHiddenChange(record) || isOwnInsertion(record) || Boolean(state.videoPreviewRegion?.isOwnMove(record)));
 	function onAppMutations(records) {
 		if (isIdleOffWatch() || onlyIrrelevantChanges(records)) return;
 		advanceLifecycle({}, { measurePanel: false });

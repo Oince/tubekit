@@ -109,6 +109,34 @@ test.describe('YouTube player and watch page assumptions', { tag: TAGS.desktop }
     const lang = await holder.page.evaluate(() => document.documentElement.lang);
     expect(lang.toLowerCase()).toMatch(/^ko/);
   });
+
+  test('findVideoPreview and supportsVideoPreviewAnchoring (right-rail-comments): ytd-app holds #video-preview and YouTube positions it with CSS anchor positioning', async () => {
+    const { page } = holder;
+    await expect(page.locator('ytd-app > #video-preview')).toHaveCount(1);
+    const anchoring = await page.evaluate(() => {
+      const browserSupported = typeof CSS !== 'undefined' &&
+        typeof CSS.supports === 'function' &&
+        CSS.supports('anchor-name', '--a') &&
+        CSS.supports('position-anchor', '--a') &&
+        CSS.supports('top', 'anchor(top)') &&
+        CSS.supports('width', 'anchor-size(width)');
+      const flag = window.ytcfg?.get?.('EXPERIMENT_FLAGS')?.web_video_preview_anchor_positioning === true;
+      let ruleUsesAnchor = false;
+      for (const sheet of document.styleSheets) {
+        let rules;
+        try { rules = sheet.cssRules; } catch { continue; }
+        for (const rule of rules) {
+          if (rule.selectorText?.includes('.ytdVideoPreviewLoaderAnchored') && /anchor\(top\)/.test(rule.cssText) && /anchor-size\(width\)/.test(rule.cssText)) {
+            ruleUsesAnchor = true;
+            break;
+          }
+        }
+        if (ruleUsesAnchor) break;
+      }
+      return { browserSupported, flag, ruleUsesAnchor };
+    });
+    expect(anchoring).toStrictEqual({ browserSupported: true, flag: true, ruleUsesAnchor: true });
+  });
 });
 
 test.describe('YouTube screen state assumptions', { tag: TAGS.desktop }, () => {

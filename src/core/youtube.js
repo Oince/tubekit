@@ -19,6 +19,7 @@ export const PANEL_CONTAINER_SELECTORS = ['#panels', '#chat-container'];
 export const RELATED_SELECTORS = ['#related', 'ytd-watch-next-secondary-results-renderer#related'];
 export const COMMENTS_SELECTOR = 'ytd-comments#comments';
 const COMMENTS_HOME_SELECTOR = `${PRIMARY_SELECTOR} #below`;
+const VIDEO_PREVIEW_SELECTOR = '#video-preview';
 
 const PAGE_VIDEO_ID_ATTRIBUTE = 'video-id';
 const FULLSCREEN_ATTRIBUTE = 'fullscreen';
@@ -383,4 +384,19 @@ export function findNativeRelated(watch) {
   const secondaryInner = findSecondaryInner(watch);
   if (!secondaryInner) return null;
   return [...secondaryInner.children].find(child => child.matches(RELATED_SELECTORS.join(', '))) || null;
+}
+
+export function findVideoPreview() {
+  const app = findApp();
+  if (!app) return null;
+  return [...app.children].find(child => child.matches(VIDEO_PREVIEW_SELECTOR)) || null;
+}
+
+export function supportsVideoPreviewAnchoring() {
+  return typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('anchor-name', '--a') &&
+    CSS.supports('position-anchor', '--a') &&
+    CSS.supports('top', 'anchor(top)') &&
+    CSS.supports('width', 'anchor-size(width)');
 }

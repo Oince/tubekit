@@ -2541,3 +2541,211 @@ describe('YouTube panels fill the place of the held comments panel', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('related video preview', () => {
+  function enableAnchorSupport(supported = true) {
+    stubProperty(globalThis, 'CSS', { value: { supports: () => supported } });
+  }
+
+  async function setupPreview({ anchor = true, withPreview = true, beforeStart = () => {} } = {}) {
+    let preview = null;
+    let tail = null;
+    const result = await setup({
+      beforeStart: () => {
+        enableAnchorSupport(anchor);
+        const app = document.querySelector('ytd-app');
+        if (withPreview) {
+          preview = document.createElement('div');
+          preview.id = 'video-preview';
+          preview.innerHTML = '<ytd-video-preview-loader></ytd-video-preview-loader>';
+          app.append(preview);
+        }
+        tail = document.createElement('div');
+        tail.id = 'app-tail';
+        app.append(tail);
+        beforeStart();
+      },
+    });
+    return { ...result, app: document.querySelector('ytd-app'), preview, tail };
+  }
+
+  test('moves #video-preview into the related pane while the related tab is shown and returns it on the comments tab', async () => {
+    const { app, preview, tail } = await setupPreview();
+    expect(preview.parentNode).toBe(app);
+
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    document.querySelector('#tubekit-comments-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(app);
+    expect(preview.nextElementSibling).toBe(tail);
+  });
+
+  test('leaves #video-preview in ytd-app when CSS anchor positioning is unavailable', async () => {
+    const { app, preview } = await setupPreview({ anchor: false });
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(app);
+  });
+
+  test('returns #video-preview to ytd-app while held by a YouTube panel or fullscreen, and borrows it again on return', async () => {
+    const { app, preview, watch } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    const panel = expandedPanel(document);
+    watch.querySelector('#secondary-inner').append(panel);
+    await advance(200);
+    expect(preview.parentNode).toBe(app);
+
+    panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN');
+    await advance(200);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    watch.setAttribute('fullscreen', '');
+    await advance(200);
+    expect(preview.parentNode).toBe(app);
+
+    watch.removeAttribute('fullscreen');
+    await advance(200);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+  });
+
+  test('returns #video-preview on theater mode and borrows it back when returning to the remembered related tab', async () => {
+    const { app, preview, tail, watch } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    await theater(watch);
+    expect(preview.parentNode).toBe(app);
+    expect(preview.nextElementSibling).toBe(tail);
+
+    await leaveTheater(watch);
+    expect(selected(document)).toBe('related');
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+  });
+
+  test('keeps #video-preview in ytd-app when moving to another video, leaving to home, or recovering from a removed root', async () => {
+    const { app, preview, watch } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    history.replaceState(null, '', '/watch?v=B');
+    watch.setAttribute('video-id', 'B');
+    await advance(200);
+    expect(preview.parentNode).toBe(app);
+    expect(selected(document)).toBe('comments');
+
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    const oldPane = document.querySelector('#tubekit-related-pane');
+    expect(preview.parentNode).toBe(oldPane);
+
+    document.querySelector('#tubekit-root').remove();
+    await advance(200);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+    expect(preview.parentNode).not.toBe(oldPane);
+
+    history.replaceState(null, '', '/');
+    watch.setAttribute('hidden', '');
+    window.dispatchEvent(new Event('popstate'));
+    await advance(200);
+    expect(document.querySelector('#tubekit-root')).toBe(null);
+    expect(preview.parentNode).toBe(app);
+  });
+
+  test('adopts a late-arriving #video-preview on the related tab and ignores mutations inside it', async () => {
+    const { app } = await setupPreview({ withPreview: false });
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(200);
+
+    const late = document.createElement('div');
+    late.id = 'video-preview';
+    app.append(late);
+    await advance(200);
+    expect(late.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+    expect(vi.getTimerCount()).toBe(0);
+
+    late.append(document.createElement('video'));
+    await mutationsSettle();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('falls back to appending #video-preview to ytd-app when its home marker is gone', async () => {
+    const { app, preview } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    removeMarkers(document);
+    document.querySelector('#tubekit-comments-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(app);
+  });
+
+  test('replaces a stale #video-preview when YouTube creates a new one in ytd-app, and drops the stale one on restore', async () => {
+    const { app, preview } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    const pane = document.querySelector('#tubekit-related-pane');
+    expect(preview.parentNode).toBe(pane);
+
+    const replacement = document.createElement('div');
+    replacement.id = 'video-preview';
+    app.append(replacement);
+    await advance(200);
+    expect(replacement.parentNode).toBe(pane);
+    expect(preview.isConnected).toBe(false);
+
+    const newer = document.createElement('div');
+    newer.id = 'video-preview';
+    app.append(newer);
+    document.querySelector('#tubekit-comments-tab').click();
+    await advance(50);
+    expect(newer.parentNode).toBe(app);
+    expect(replacement.isConnected).toBe(false);
+    expect(pane.querySelector('#video-preview')).toBe(null);
+  });
+
+  test('does not bounce #video-preview into a rebuilt pane when brokenRoot and hold happen together', async () => {
+    const { app, preview, watch } = await setupPreview();
+    document.querySelector('#tubekit-related-tab').click();
+    await advance(50);
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+
+    const moves = [];
+    const origAppend = Element.prototype.appendChild;
+    vi.spyOn(Element.prototype, 'appendChild').mockImplementation(function (child) {
+      if (child === preview) moves.push(this.id || this.tagName);
+      return origAppend.call(this, child);
+    });
+
+    watch.setAttribute('fullscreen', '');
+    document.querySelector('#tubekit-root').remove();
+    await advance(200);
+    expect(preview.parentNode).toBe(app);
+    expect(moves).not.toContain('tubekit-related-pane');
+  });
+
+  test('moving #video-preview on tab switch does not schedule an extra app evaluation', async () => {
+    const { app, preview } = await setupPreview();
+    expect(vi.getTimerCount()).toBe(0);
+
+    document.querySelector('#tubekit-related-tab').click();
+    await mutationsSettle();
+    expect(preview.parentNode).toBe(document.querySelector('#tubekit-related-pane'));
+    await advance(20);
+    expect(vi.getTimerCount()).toBe(0);
+
+    document.querySelector('#tubekit-comments-tab').click();
+    await mutationsSettle();
+    expect(preview.parentNode).toBe(app);
+    await advance(20);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

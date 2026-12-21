@@ -13,6 +13,7 @@ import {
   findCommentsHome,
   findNativeRelated,
   findSecondaryInner,
+  findVideoPreview,
   findWatch,
   findYoutubePanels,
   isAdShowing,
@@ -36,6 +37,7 @@ import {
   setPlaybackQuality,
   setVideoKeywords,
   shortsVideoId,
+  supportsVideoPreviewAnchoring,
   urlVideoId,
   videoAspectRatio,
   videoContentRect,
@@ -551,4 +553,37 @@ test('a request finds its panel by target id first, then by title, among engagem
   expect(panelOfRequest(panels, { targetId: 'unknown', title: 'Nothing' })).toBe(null);
   expect(panelOfRequest(panels, { targetId: '', title: '' })).toBe(null);
   expect(panelOfRequest([], { targetId: 'info', title: '' })).toBe(null);
+});
+
+test('the video preview container is only a direct child of the app element', () => {
+  loadPage({
+    body: `<ytd-app>
+      <yt-sharing-embed-renderer><div id="video-preview"></div></yt-sharing-embed-renderer>
+      <div id="video-preview"></div>
+    </ytd-app>`,
+  });
+  const direct = document.querySelector('ytd-app > #video-preview');
+  expect(findVideoPreview()).toBe(direct);
+  direct.remove();
+  expect(findVideoPreview()).toBe(null);
+  loadPage({ body: '<div id="video-preview"></div>' });
+  expect(findVideoPreview()).toBe(null);
+});
+
+test('video preview anchoring needs CSS anchor-name, position-anchor, anchor and anchor-size support', () => {
+  loadPage();
+  const supportAll = (prop, val) => (
+    (prop === 'anchor-name' && val === '--a') ||
+    (prop === 'position-anchor' && val === '--a') ||
+    (prop === 'top' && val === 'anchor(top)') ||
+    (prop === 'width' && val === 'anchor-size(width)')
+  );
+  stubProperty(globalThis, 'CSS', { value: { supports: supportAll } });
+  expect(supportsVideoPreviewAnchoring()).toBe(true);
+  for (const dropped of ['anchor-name', 'position-anchor', 'top', 'width']) {
+    stubProperty(globalThis, 'CSS', { value: { supports: (prop, val) => prop !== dropped && supportAll(prop, val) } });
+    expect(supportsVideoPreviewAnchoring(), `without ${dropped}`).toBe(false);
+  }
+  stubProperty(globalThis, 'CSS', { value: undefined });
+  expect(supportsVideoPreviewAnchoring()).toBe(false);
 });
