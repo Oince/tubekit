@@ -846,6 +846,49 @@ test('secondary column offsets its top with margin, not padding, so a short left
   expect(style.paddingTop).toBe('0px');
 });
 
+describe('side rail screen', () => {
+  const RAIL = ' show-fixed-side-menu';
+
+  test('the right column starts level with the player, which YouTube puts right under the masthead', async () => {
+    const { document, watch } = await setup({ watchAttrs: RAIL });
+    const style = getComputedStyle(document.querySelector('#secondary'));
+    expect(style.position).toBe('sticky');
+    expect(style.marginTop).toBe('0px');
+    watch.removeAttribute('show-fixed-side-menu');
+    expect(getComputedStyle(document.querySelector('#secondary')).marginTop).toBe('12px');
+  });
+
+  test.each([
+    ['the description', 'engagement-panel-structured-description'],
+    ['the comments', 'engagement-panel-comments-section'],
+  ])('%s panel holds the comments panel and stays where YouTube places it, and closing it gives the tab back', async (_name, targetId) => {
+    const { document, watch } = await setup({ watchAttrs: RAIL });
+    const secondary = document.querySelector('#secondary');
+    const inner = document.querySelector('#secondary-inner');
+    const root = document.querySelector('#tubekit-root');
+    document.querySelector('#tubekit-related-tab').click();
+    const panel = expandedPanel(document);
+    panel.setAttribute('target-id', targetId);
+    watch.setAttribute('fixed-panel-expanded', '');
+    inner.append(panel);
+    for (const when of ['at once', 'after the hold']) {
+      expect(getComputedStyle(secondary).position, when).not.toBe('sticky');
+      expect(getComputedStyle(secondary).overflowY, when).not.toBe('clip');
+      expect(getComputedStyle(inner).overflowY, when).not.toBe('clip');
+      await advance(200);
+    }
+    expect(root.dataset.suspended).toBe('true');
+    expect(document.querySelector('#tubekit-youtube-tabs')).toBe(null);
+
+    watch.removeAttribute('fixed-panel-expanded');
+    panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN');
+    await advance(200);
+    expect(root.dataset.suspended).toBe('false');
+    expect(getComputedStyle(secondary).position).toBe('sticky');
+    expect(selected(document)).toBe('related');
+  });
+});
+
 function spyScrollTop(pane) {
   let value = 0;
   let hidden = false;

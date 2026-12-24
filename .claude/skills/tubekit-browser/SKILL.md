@@ -27,6 +27,7 @@ TUBEKIT_SHOTS=$S/after npm run e2e
 
 - YouTube 탓은 봇 확인 화면, 광고 시간 초과, 네트워크, 일시적 화면 실험처럼 다시 돌리면 사라질 수 있는 환경 문제다. 테스트는 이런 실패를 `YouTube environment:`로 시작하는 메시지로 낸다. 한 번 더 돌린 뒤 보고한다. 통과하면 통과로 보고하되 처음 실패한 원인을 함께 적는다. 또 실패하면 "검증하지 못함"으로 원인과 근거(화면, 기록)를 붙여 보고한다.
 - `Device setup:`으로 시작하는 실패는 세션이 기기 조건(스크롤바 등)대로 뜨지 않은 것이다. 다시 돌려도 사라지지 않으므로 `.playwright/`나 `playwright.config.mjs`를 고친다.
+- `YouTube가 아이콘 줄 화면을 도입한 것으로 보임`은 고장이 아니라 알림이다. 새 방문 3번이 모두 아이콘 줄 화면이면 일부러 실패한다. 고치거나 테스트를 완화하지 말고 사용자에게 알린다. 로그인한 기기에서도 보이는지 사용자가 확인하면 댓글 패널을 드랍하기로 정해 두었다. 이 실패만 있으면 작업 자체는 완료로 보고한다.
 - YouTube가 구조를 바꿔 가정이 깨진 것은 다시 돌려도 사라지지 않고 Tubekit이 따라가야 하므로 Tubekit 탓으로 분류한다. AGENTS.md "소스 구조와 기능 추가"의 셋을 함께 고치는 규칙을 따른다.
 
 ## 세션 열기
@@ -52,6 +53,7 @@ TUBEKIT_SHOTS=$S/after npm run e2e
 - 다크 모드는 `set-color-scheme dark` 뒤 `reload`해야 YouTube 화면에 반영된다. 되돌릴 때는 `clear-color-scheme` 뒤 `reload`한다.
 - 스크롤바는 기기 설정 파일이 정한다. `windows-chrome`은 맥의 "스크롤 막대 보기" 설정과 상관없이 늘 자리를 차지하는 15px 스크롤바로 뜬다. 실제 Windows PC의 Chrome(158)도 늘 보이며 자리를 차지하는 15~16px 스크롤바다(2026-12-01 확인). 나머지(WebKit) 세션은 맥 설정과 상관없이 오버레이로 뜬다.
 - 손으로 연 세션은 `npm run e2e`와 달리 스크롤바가 기기에 맞는지 자동으로 확인하지 않는다. 의심되면 `overflow:scroll` 요소의 `offsetWidth - clientWidth`를 재 본다.
+- 아이콘 줄 화면은 일부 새 방문에만 나온다(2026-12-24에 49번 중 4번). 실험 플래그를 바꿔서는 켜지지 않는다. 새 방문을 반복해 나온 방문의 쿠키를 `state-save`로 저장하고 `state-load`로 다시 쓰면 고정된다. 표시는 `ytd-watch-flexy[show-fixed-side-menu]`다.
 - 모바일 화면(`m.youtube.com`)은 `iphone.json`으로 연다. User-Agent가 세션을 열 때부터 들어가므로 YouTube가 바로 모바일 페이지를 내려준다.
 
 ## 페이지 조작

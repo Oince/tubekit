@@ -6,6 +6,7 @@ export const VIDEOS = {
 };
 
 export const TAGS = {
+  windowsChrome: ['@windows-chrome'],
   desktop: ['@windows-chrome', '@macbook-safari'],
   landscape: ['@ipad-landscape'],
   portrait: ['@ipad-portrait'],

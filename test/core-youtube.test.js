@@ -401,6 +401,15 @@ test('a YouTube panel is an uncollapsed live chat or an expanded engagement pane
   expect(YOUTUBE_PANEL_ATTRIBUTES).toStrictEqual(['visibility', 'hidden', 'collapsed']);
 });
 
+test('on the side rail screen the expanded comments panel counts as a YouTube panel too', () => {
+  const watch = panelPage(engagement('Comments', 'engagement-panel-comments-section'));
+  expect(isYoutubePanelOpen(watch)).toBe(false);
+  watch.setAttribute('show-fixed-side-menu', '');
+  expect(findYoutubePanels(watch).map(panel => panel.element.getAttribute('target-id'))).toStrictEqual(['engagement-panel-comments-section']);
+  watch.querySelector('ytd-engagement-panel-section-list-renderer').setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN');
+  expect(isYoutubePanelOpen(watch)).toBe(false);
+});
+
 test('the secondary column and the comments home are found by the adapter', () => {
   const watch = panelPage('');
   expect(findSecondaryInner(watch)).toBe(document.querySelector('#secondary-inner'));

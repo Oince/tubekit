@@ -3,16 +3,19 @@ import { ACTIVE_CLASS, HELD_STYLES, SHOWN_SCOPE } from './lifecycle.js';
 import { FILL_CLASS, PANEL_ATTRIBUTE, YOUTUBE_TABS_ID } from './youtube-panels.js';
 import {
   COMMENTS_SELECTOR,
+  NOT_SIDE_RAIL_PANEL_OPEN_SELECTOR,
   NOT_TWO_COLUMN_SELECTORS,
   PANEL_CONTAINER_SELECTORS,
   RELATED_SELECTORS,
   SECONDARY_INNER_SELECTOR,
   SECONDARY_SELECTOR,
+  SIDE_RAIL_SELECTOR,
   TWO_COLUMN_SELECTOR,
 } from '../../core/youtube.js';
 
-const TWO_COLUMN_SCOPE = `${SHOWN_SCOPE} ${TWO_COLUMN_SELECTOR}`;
-const FILL_SCOPE = `html.${ACTIVE_CLASS}.${FILL_CLASS} ${TWO_COLUMN_SELECTOR}`;
+const PLACED_BY_TUBEKIT = `${TWO_COLUMN_SELECTOR}${NOT_SIDE_RAIL_PANEL_OPEN_SELECTOR}`;
+const TWO_COLUMN_SCOPE = `${SHOWN_SCOPE} ${PLACED_BY_TUBEKIT}`;
+const FILL_SCOPE = `html.${ACTIVE_CLASS}.${FILL_CLASS} ${PLACED_BY_TUBEKIT}`;
 const ROOT_SELECTOR = `#${SCRIPT_ID}-root`;
 const TABS_SELECTOR = `#${YOUTUBE_TABS_ID}`;
 const INNER_IN_FILL = `${FILL_SCOPE} ${SECONDARY_INNER_SELECTOR}`;
@@ -37,6 +40,13 @@ export function addStyles() {
       padding-top: 0 !important;
       overflow-x: clip !important;
       overflow-y: clip !important;
+    }
+
+    ${TWO_COLUMN_SCOPE}${SIDE_RAIL_SELECTOR} ${SECONDARY_SELECTOR} {
+      top: var(--ytd-masthead-height, 56px) !important;
+      height: calc(100dvh - var(--ytd-masthead-height, 56px) - 16px) !important;
+      max-height: calc(100dvh - var(--ytd-masthead-height, 56px) - 16px) !important;
+      margin-top: 0 !important;
     }
 
     ${inBothScopes(SECONDARY_INNER_SELECTOR)} {

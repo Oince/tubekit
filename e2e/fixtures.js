@@ -266,6 +266,25 @@ export async function box(locator) {
   return { ...rect, right: rect.x + rect.width, bottom: rect.y + rect.height };
 }
 
+const SIDE_RAIL = 'ytd-watch-flexy[show-fixed-side-menu], yt-side-rail-view-model';
+const SIDE_RAIL_DESCRIPTION_KEY = 'Shift+Digit2';
+const SIDE_RAIL_WAIT = 5000;
+
+export function sideRailShown(page) {
+  return page.waitForSelector(SIDE_RAIL, { state: 'attached', timeout: SIDE_RAIL_WAIT }).then(() => true, error => {
+    if (error.name === 'TimeoutError') return false;
+    throw error;
+  });
+}
+
+export async function openDescription(page) {
+  const expand = page.locator('#expand').filter({ visible: true });
+  const railButton = page.locator('yt-side-rail-view-model button[aria-label^="설명"]');
+  await expand.or(railButton).first().waitFor();
+  if (await railButton.count()) await page.keyboard.press(SIDE_RAIL_DESCRIPTION_KEY);
+  else await expand.first().click();
+}
+
 export async function hoverPlayer(page) {
   await page.locator('#movie_player').hover();
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.9.0
+// @version      0.9.1
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -62,6 +62,10 @@
 	var PANEL_VISIBILITY_ATTRIBUTE = "visibility";
 	var PANEL_EXPANDED_VALUE = "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED";
 	var PANEL_COMMENTS_TARGET_ID = "engagement-panel-comments-section";
+	var SIDE_RAIL_ATTRIBUTE = "show-fixed-side-menu";
+	var SIDE_RAIL_PANEL_OPEN_ATTRIBUTE = "fixed-panel-expanded";
+	var SIDE_RAIL_SELECTOR = `[${SIDE_RAIL_ATTRIBUTE}]`;
+	var NOT_SIDE_RAIL_PANEL_OPEN_SELECTOR = `:not([${SIDE_RAIL_PANEL_OPEN_ATTRIBUTE}])`;
 	var YOUTUBE_PANEL_ATTRIBUTES = [
 		PANEL_VISIBILITY_ATTRIBUTE,
 		"hidden",
@@ -189,8 +193,9 @@
 	function findYoutubePanels(watch) {
 		const inner = findSecondaryInner(watch);
 		if (!inner) return [];
+		const countsComments = watch.hasAttribute(SIDE_RAIL_ATTRIBUTE);
 		const selector = [`${CHAT_FRAME_SELECTOR}:not([${CHAT_COLLAPSED_ATTRIBUTE}])`, `${PANEL_SELECTOR}[${PANEL_VISIBILITY_ATTRIBUTE}="${PANEL_EXPANDED_VALUE}"]`].join(", ");
-		return [...inner.querySelectorAll(selector)].filter((node) => (node.matches(CHAT_FRAME_SELECTOR) || (node.getAttribute("target-id") || "") !== PANEL_COMMENTS_TARGET_ID) && isDisplayed(node)).map((element) => ({
+		return [...inner.querySelectorAll(selector)].filter((node) => (countsComments || node.matches(CHAT_FRAME_SELECTOR) || (node.getAttribute("target-id") || "") !== PANEL_COMMENTS_TARGET_ID) && isDisplayed(node)).map((element) => ({
 			element,
 			kind: element.matches(CHAT_FRAME_SELECTOR) ? CHAT_PANEL : ENGAGEMENT_KIND
 		}));
@@ -886,8 +891,9 @@
 			}
 		};
 	}
-	var TWO_COLUMN_SCOPE = `${SHOWN_SCOPE} ${TWO_COLUMN_SELECTOR}`;
-	var FILL_SCOPE = `html.${ACTIVE_CLASS}.${FILL_CLASS} ${TWO_COLUMN_SELECTOR}`;
+	var PLACED_BY_TUBEKIT = `${TWO_COLUMN_SELECTOR}${NOT_SIDE_RAIL_PANEL_OPEN_SELECTOR}`;
+	var TWO_COLUMN_SCOPE = `${SHOWN_SCOPE} ${PLACED_BY_TUBEKIT}`;
+	var FILL_SCOPE = `html.${ACTIVE_CLASS}.${FILL_CLASS} ${PLACED_BY_TUBEKIT}`;
 	var ROOT_SELECTOR = `#${SCRIPT_ID}-root`;
 	var TABS_SELECTOR = `#${YOUTUBE_TABS_ID}`;
 	var INNER_IN_FILL = `${FILL_SCOPE} ${SECONDARY_INNER_SELECTOR}`;
@@ -910,6 +916,13 @@
       padding-top: 0 !important;
       overflow-x: clip !important;
       overflow-y: clip !important;
+    }
+
+    ${TWO_COLUMN_SCOPE}${SIDE_RAIL_SELECTOR} ${SECONDARY_SELECTOR} {
+      top: var(--ytd-masthead-height, 56px) !important;
+      height: calc(100dvh - var(--ytd-masthead-height, 56px) - 16px) !important;
+      max-height: calc(100dvh - var(--ytd-masthead-height, 56px) - 16px) !important;
+      margin-top: 0 !important;
     }
 
     ${inBothScopes(SECONDARY_INNER_SELECTOR)} {

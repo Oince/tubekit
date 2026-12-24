@@ -1,5 +1,5 @@
 import { TAGS, VIDEOS } from './videos.js';
-import { PAGE_LOAD, box, clearAds, clickUntil, expect, hoverPlayer, pickRelatedLink, settledWatch, test } from './fixtures.js';
+import { PAGE_LOAD, box, clearAds, clickUntil, expect, hoverPlayer, openDescription, pickRelatedLink, settledWatch, sideRailShown, test } from './fixtures.js';
 
 const SCROLLBAR_AREA = 14;
 const ROOT = '#tubekit-root';
@@ -8,6 +8,7 @@ const RELATED_PANE = '#tubekit-related-pane';
 const YOUTUBE_TABS = '#tubekit-youtube-tabs';
 const ENGAGEMENT_EXPANDED = 'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]';
 const TWO_COLUMNS = 'is-two-columns_';
+const SIDE_RAIL_PANEL_EXTRA_WIDTH = 18;
 
 const commentsTab = page => page.locator('#tubekit-comments-tab');
 const relatedTab = page => page.locator('#tubekit-related-tab');
@@ -48,10 +49,6 @@ async function expectPanelBesidePlayer(page, { topAligned = true } = {}) {
   const panel = await box(root(page));
   expect(panel.x).toBeGreaterThanOrEqual(player.right);
   if (topAligned) expect(Math.abs(panel.y - player.y)).toBeLessThanOrEqual(2);
-}
-
-async function openDescription(page) {
-  await page.locator('#expand').filter({ visible: true }).first().click();
 }
 
 async function openTranscript(page) {
@@ -231,6 +228,7 @@ test.describe('right rail comments on desktop', { tag: TAGS.desktop }, () => {
     await expectTab(page, 'related');
     await page.evaluate(() => window.scrollTo(0, 0));
     const before = await box(root(page));
+    const widthGap = await sideRailShown(page) ? SIDE_RAIL_PANEL_EXTRA_WIDTH : 2;
     await shot('right-rail-comments-12-before-information');
 
     await openTranscript(page);
@@ -241,7 +239,7 @@ test.describe('right rail comments on desktop', { tag: TAGS.desktop }, () => {
     const after = await box(panel);
     expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(2);
-    expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(widthGap);
     expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(2);
     await shot('right-rail-comments-13-information-open');
 
@@ -262,6 +260,17 @@ test.describe('right rail comments on desktop', { tag: TAGS.desktop }, () => {
     await expect(page.locator(`${YOUTUBE_TABS} [role="tab"]`)).toHaveCount(0);
     await expect(chatFrame).toHaveAttribute('data-tubekit-panel', 'shown');
     await page.evaluate(() => window.scrollTo(0, 0));
+
+    if (await sideRailShown(page)) {
+      await openDescription(page);
+      await expect(information).toHaveAttribute('data-tubekit-panel', 'shown');
+      await expect(information).toBeVisible();
+      await expect(chatFrame).toHaveCount(0);
+      await expect(page.locator(`${YOUTUBE_TABS} [role="tab"]`)).toHaveCount(0);
+      await expect(root(page)).toBeHidden();
+      await shot('right-rail-comments-15-side-rail-description');
+      return;
+    }
 
     await openTranscript(page);
     const tabs = page.locator(`${YOUTUBE_TABS} [role="tab"]`);

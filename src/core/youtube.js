@@ -45,6 +45,12 @@ const PANEL_VISIBILITY_ATTRIBUTE = 'visibility';
 const PANEL_EXPANDED_VALUE = 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED';
 const PANEL_COMMENTS_TARGET_ID = 'engagement-panel-comments-section';
 
+const SIDE_RAIL_ATTRIBUTE = 'show-fixed-side-menu';
+const SIDE_RAIL_PANEL_OPEN_ATTRIBUTE = 'fixed-panel-expanded';
+
+export const SIDE_RAIL_SELECTOR = `[${SIDE_RAIL_ATTRIBUTE}]`;
+export const NOT_SIDE_RAIL_PANEL_OPEN_SELECTOR = `:not([${SIDE_RAIL_PANEL_OPEN_ATTRIBUTE}])`;
+
 export const YOUTUBE_PANEL_ATTRIBUTES = [PANEL_VISIBILITY_ATTRIBUTE, 'hidden', CHAT_COLLAPSED_ATTRIBUTE];
 
 export function isDesktopSite() {
@@ -201,13 +207,14 @@ export function findYoutubePanels(watch) {
   const inner = findSecondaryInner(watch);
   if (!inner) return [];
 
+  const countsComments = watch.hasAttribute(SIDE_RAIL_ATTRIBUTE);
   const selector = [
     `${CHAT_FRAME_SELECTOR}:not([${CHAT_COLLAPSED_ATTRIBUTE}])`,
     `${PANEL_SELECTOR}[${PANEL_VISIBILITY_ATTRIBUTE}="${PANEL_EXPANDED_VALUE}"]`,
   ].join(', ');
   return [...inner.querySelectorAll(selector)]
     .filter(node => (
-      (node.matches(CHAT_FRAME_SELECTOR) || (node.getAttribute('target-id') || '') !== PANEL_COMMENTS_TARGET_ID) && isDisplayed(node)
+      (countsComments || node.matches(CHAT_FRAME_SELECTOR) || (node.getAttribute('target-id') || '') !== PANEL_COMMENTS_TARGET_ID) && isDisplayed(node)
     ))
     .map(element => ({ element, kind: element.matches(CHAT_FRAME_SELECTOR) ? CHAT_PANEL : ENGAGEMENT_KIND }));
 }

@@ -7,8 +7,11 @@ import {
   gotoYoutube,
   hoverPlayer,
   newInitializedPage,
+  openDescription,
+  openWatch,
   pureTest as test,
   settledWatch,
+  sideRailShown,
   startPlayback,
 } from './fixtures.js';
 
@@ -16,6 +19,8 @@ const AD_PRONE_VIDEO = 'dQw4w9WgXcQ';
 const SHORTS_TAB = 'https://www.youtube.com/@YouTube/shorts';
 const MOBILE_SHORTS_RESULTS = 'https://m.youtube.com/results?search_query=%23shorts';
 const EXPANDED = 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED';
+const AD_PANEL_ID = 'engagement-panel-ads';
+const SIDE_RAIL_VISITS = 3;
 const PANEL_TITLE = 'ytd-engagement-panel-title-header-renderer [id="title-text"]';
 
 function sharedPage(options = {}) {
@@ -93,7 +98,7 @@ test.describe('YouTube player and watch page assumptions', { tag: TAGS.desktop }
       .map(panel => ({ id: panel.getAttribute('target-id'), visibility: panel.getAttribute('visibility'), parent: panel.parentElement.id })));
     expect(panels.length).toBeGreaterThan(0);
     expect(panels.every(panel => panel.visibility === 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN')).toBe(true);
-    expect(panels.every(panel => panel.parent === 'panels')).toBe(true);
+    expect(panels.filter(panel => panel.id !== AD_PANEL_ID).every(panel => panel.parent === 'panels')).toBe(true);
     expect(panels.map(panel => panel.id)).toContain('engagement-panel-comments-section');
   });
 
@@ -285,7 +290,7 @@ test.describe('YouTube panel assumptions', { tag: TAGS.desktop }, () => {
           });
         }, true);
       });
-      await page.locator('#expand').filter({ visible: true }).first().click();
+      await openDescription(page);
       await page.locator('button:has-text("스크립트 표시")').filter({ visible: true }).first().click();
       await expect(page.locator(`ytd-engagement-panel-section-list-renderer[visibility="${EXPANDED}"]`)).toHaveCount(1);
     },
@@ -309,15 +314,18 @@ test.describe('YouTube panel assumptions', { tag: TAGS.desktop }, () => {
 
   test('panelOfRequest: the expanded panel is found from the request by its target-id, or by its title when the request or panel has no target-id', async ({}, testInfo) => {
     const { page } = holder;
-    const requests = await page.evaluate(() => window.__panelRequests);
-    const request = requests.at(-1);
     const expanded = page.locator(`ytd-engagement-panel-section-list-renderer[visibility="${EXPANDED}"]`);
     const attribute = await expanded.getAttribute('target-id');
     const title = (await expanded.locator(PANEL_TITLE).innerText()).replace(/\s+/g, ' ').trim();
-    const byTarget = Boolean(request.targetId) && attribute === request.targetId;
-    const byTitle = Boolean(request.title) && title === request.title;
+    const sideRail = await sideRailShown(page);
+    const names = request => (Boolean(request.targetId) && attribute === request.targetId) || (Boolean(request.title) && title === request.title);
+    let request = null;
+    await expect.poll(async () => {
+      const requests = await page.evaluate(() => window.__panelRequests);
+      request = (sideRail ? requests : requests.slice(-1)).findLast(names) ?? null;
+      return request;
+    }).not.toBeNull();
     testInfo.annotations.push({ type: 'route', description: `request targetId=${JSON.stringify(request.targetId)} title=${JSON.stringify(request.title)}; panel target-id=${JSON.stringify(attribute)} title=${JSON.stringify(title)}` });
-    expect(byTarget || byTitle).toBe(true);
   });
 
 });
@@ -396,6 +404,25 @@ test.describe('YouTube ads assumptions on desktop', { tag: TAGS.desktop }, () =>
     await clearAds(page);
     const after = await page.evaluate(() => ['ad-showing', 'ad-interrupting'].some(name => document.querySelector('#movie_player').classList.contains(name)));
     expect(after).toBe(false);
+  });
+});
+
+test.describe('YouTube side rail screen rollout', { tag: TAGS.windowsChrome }, () => {
+  test('SIDE_RAIL_ATTRIBUTE (right-rail-comments): the side rail screen is still an experiment that not every fresh visit gets', async ({ browser }, testInfo) => {
+    const visits = await Promise.all(Array.from({ length: SIDE_RAIL_VISITS }, async () => {
+      const { context, page } = await newInitializedPage(browser, testInfo, { tubekit: false });
+      try {
+        await openWatch(page, VIDEOS.general);
+        return await sideRailShown(page);
+      } finally {
+        await context.close();
+      }
+    }));
+    const shown = visits.filter(Boolean).length;
+    const result = `side rail screen: ${shown} of ${visits.length} fresh visits`;
+    testInfo.annotations.push({ type: 'rollout', description: result });
+    console.log(result);
+    expect(shown, `YouTube가 아이콘 줄 화면을 도입한 것으로 보임(${result}). 로그인한 기기에서도 보이는지 확인하고 댓글 패널 드랍을 검토한다`).toBeLessThan(visits.length);
   });
 });
 
