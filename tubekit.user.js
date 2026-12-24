@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.8.8
+// @version      0.9.0
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -69,6 +69,9 @@
 	];
 	function isDesktopSite() {
 		return location.hostname === "www.youtube.com";
+	}
+	function isMobileSite() {
+		return location.hostname === "m.youtube.com";
 	}
 	function urlVideoId() {
 		try {
@@ -356,6 +359,30 @@
 	function supportsVideoPreviewAnchoring() {
 		return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("anchor-name", "--a") && CSS.supports("position-anchor", "--a") && CSS.supports("top", "anchor(top)") && CSS.supports("width", "anchor-size(width)");
 	}
+	function hideSignal(event) {
+		event.stopImmediatePropagation();
+	}
+	function start$3() {
+		if (!isMobileSite()) return () => {};
+		const controller = new AbortController();
+		const original = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
+		Object.defineProperty(Document.prototype, "visibilityState", {
+			...original,
+			get: () => "visible"
+		});
+		window.addEventListener("webkitpresentationmodechanged", hideSignal, {
+			capture: true,
+			signal: controller.signal
+		});
+		return () => {
+			controller.abort();
+			Object.defineProperty(Document.prototype, "visibilityState", original);
+		};
+	}
+	var background_play_default = {
+		id: "background-play",
+		start: start$3
+	};
 	var QUALITY_HEIGHT = {
 		highres: 4320,
 		hd2160: 2160,
@@ -2027,7 +2054,8 @@
 		{
 			id: "video-rotation",
 			start
-		}
+		},
+		background_play_default
 	];
 	function inFrame() {
 		try {

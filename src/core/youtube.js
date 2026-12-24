@@ -51,6 +51,10 @@ export function isDesktopSite() {
   return location.hostname === 'www.youtube.com';
 }
 
+export function isMobileSite() {
+  return location.hostname === 'm.youtube.com';
+}
+
 export function urlVideoId() {
   try {
     return new URL(location.href).searchParams.get('v') || null;
