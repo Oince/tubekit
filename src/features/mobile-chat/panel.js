@@ -4,12 +4,16 @@ import { CLOSE, MESSAGE_KEY, PREFIX, READY } from './constants.js';
 
 const CONNECT_INTERVAL = 500;
 const MAX_PLAYER_SHARE = 0.7;
+const MIN_KEYBOARD_HEIGHT = 120;
 
 export function openPanel(chat, title, onClose) {
   const pageTop = window.scrollY;
-  const dismiss = () => {
-    onClose();
+  const restorePage = () => {
     if (window.scrollY !== pageTop) window.scrollTo(0, pageTop);
+  };
+  const dismiss = () => {
+    restorePage();
+    onClose();
   };
   const controller = new AbortController();
   const { signal } = controller;
@@ -65,6 +69,14 @@ export function openPanel(chat, title, onClose) {
     clearTimeout(timer);
     if (root.classList.contains(`${PREFIX}-ready`)) sendTime();
     else connect();
+  }, { signal });
+
+  const viewport = window.visualViewport;
+  let typing = false;
+  viewport?.addEventListener('resize', () => {
+    const wasTyping = typing;
+    typing = document.documentElement.clientHeight - viewport.height * viewport.scale > MIN_KEYBOARD_HEIGHT;
+    if (wasTyping && !typing) restorePage();
   }, { signal });
 
   document.body.append(root);

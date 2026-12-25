@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.2
+// @version      0.10.3
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -633,11 +633,15 @@
 	}
 	var CONNECT_INTERVAL = 500;
 	var MAX_PLAYER_SHARE = .7;
+	var MIN_KEYBOARD_HEIGHT = 120;
 	function openPanel(chat, title, onClose) {
 		const pageTop = window.scrollY;
-		const dismiss = () => {
-			onClose();
+		const restorePage = () => {
 			if (window.scrollY !== pageTop) window.scrollTo(0, pageTop);
+		};
+		const dismiss = () => {
+			restorePage();
+			onClose();
 		};
 		const controller = new AbortController();
 		const { signal } = controller;
@@ -686,6 +690,13 @@
 			clearTimeout(timer);
 			if (root.classList.contains(`tubekit-mobile-chat-ready`)) sendTime();
 			else connect();
+		}, { signal });
+		const viewport = window.visualViewport;
+		let typing = false;
+		viewport?.addEventListener("resize", () => {
+			const wasTyping = typing;
+			typing = document.documentElement.clientHeight - viewport.height * viewport.scale > MIN_KEYBOARD_HEIGHT;
+			if (wasTyping && !typing) restorePage();
 		}, { signal });
 		document.body.append(root);
 		return () => {

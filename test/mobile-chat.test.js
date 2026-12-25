@@ -263,6 +263,30 @@ test('closing the chat undoes the scroll the keyboard caused, but moving to anot
   expect(scrollTo).toHaveBeenCalledTimes(1);
 });
 
+test('the page is put back as soon as the keyboard goes away, while the chat still covers it', async () => {
+  answers.A = LIVE;
+  await watchPage();
+  const viewport = Object.assign(new EventTarget(), { height: 714, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(714);
+  const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(120);
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((_, y) => { scrollY.mockReturnValue(y); });
+  const resize = height => {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  openButton().click();
+  scrollY.mockReturnValue(490);
+  resize(384);
+  resize(340);
+  expect(scrollTo).not.toHaveBeenCalled();
+  resize(714);
+  expect(scrollTo.mock.calls).toStrictEqual([[0, 120]]);
+  send({ [KEY]: 'close' });
+  expect(panel()).toBe(null);
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+});
+
 test('cleanup removes the chat, the button and the styles', async () => {
   answers.A = LIVE;
   const { stop } = await watchPage();
