@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.9.1
+// @version      0.10.0
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -9,7 +9,6 @@
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube-nocookie.com/*
-// @exclude      https://www.youtube.com/live_chat*
 // @grant        window.onurlchange
 // @run-at       document-start
 // ==/UserScript==
@@ -22,6 +21,8 @@
 	var VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 	var SHORTS_PATH = /^\/shorts\/([^/]+)\/?$/;
 	var EMBED_SHORTS_OR_CHAT_PATH = /^\/(embed|shorts|live_chat)(\/|$)/;
+	var CHAT_PATH = /^\/live_chat(_replay)?(\/|$)/;
+	var CHAT_REPLAY_PATH = /^\/live_chat_replay(\/|$)/;
 	var PLAYING_STATE = 1;
 	var STOPPED_STATES = [
 		-1,
@@ -96,6 +97,12 @@
 	}
 	function isEmbedShortsOrChatPage() {
 		return EMBED_SHORTS_OR_CHAT_PATH.test(location.pathname);
+	}
+	function isChatPage() {
+		return CHAT_PATH.test(location.pathname);
+	}
+	function isChatReplayPage() {
+		return CHAT_REPLAY_PATH.test(location.pathname);
 	}
 	function findPlayer() {
 		return document.getElementById(PLAYER_ID);
@@ -364,10 +371,88 @@
 	function supportsVideoPreviewAnchoring() {
 		return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("anchor-name", "--a") && CSS.supports("position-anchor", "--a") && CSS.supports("top", "anchor(top)") && CSS.supports("width", "anchor-size(width)");
 	}
+	var DESKTOP_ORIGIN = "https://www.youtube.com";
+	var MOBILE_ORIGIN = "https://m.youtube.com";
+	var MOBILE_VIDEO_INFO_SELECTOR = "ytm-slim-video-metadata-section-renderer";
+	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
+	var CHAT_CLOSE_SELECTOR = "#close-button";
+	var DARK_BELOW = 128;
+	function findMobileVideoInfo() {
+		return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
+	}
+	function mobilePlayerBottom() {
+		return document.querySelector(MOBILE_PLAYER_AREA_SELECTOR)?.getBoundingClientRect().bottom || 0;
+	}
+	function isDarkPage() {
+		const channels = getComputedStyle(document.documentElement).backgroundColor.match(/[\d.]+/g)?.map(Number);
+		if (!channels || channels[3] === 0) return false;
+		return Math.max(...channels.slice(0, 3)) < DARK_BELOW;
+	}
+	function isLiveContent(player) {
+		try {
+			const details = call(player, "getPlayerResponse")?.videoDetails;
+			return details ? Boolean(details.isLiveContent) : null;
+		} catch {
+			return null;
+		}
+	}
+	function playbackTime(player) {
+		try {
+			const time = call(player, "getCurrentTime");
+			return Number.isFinite(time) ? time : null;
+		} catch {
+			return null;
+		}
+	}
+	async function requestChat(videoId, signal) {
+		const response = await fetch("/youtubei/v1/next?prettyPrint=false", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				context: { client: {
+					clientName: "WEB",
+					clientVersion: window.ytcfg.get("INNERTUBE_CLIENT_VERSION")
+				} },
+				videoId
+			}),
+			signal
+		});
+		if (!response.ok) throw new Error(`chat request failed with ${response.status}`);
+		const chat = (await response.json()).contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
+		if (!chat) return null;
+		if (!chat.isReplay) return {
+			replay: false,
+			videoId
+		};
+		const continuation = chat.continuations?.[0]?.reloadContinuationData?.continuation;
+		return continuation ? {
+			replay: true,
+			continuation
+		} : null;
+	}
+	function chatAddress(chat, dark) {
+		const url = new URL(chat.replay ? "/live_chat_replay" : "/live_chat", DESKTOP_ORIGIN);
+		if (chat.replay) url.searchParams.set("continuation", decodeURIComponent(chat.continuation));
+		else {
+			url.searchParams.set("v", chat.videoId);
+			url.searchParams.set("embed_domain", new URL(MOBILE_ORIGIN).hostname);
+		}
+		if (dark) url.searchParams.set("dark_theme", "1");
+		return url.href;
+	}
+	function findChatCloseHolder() {
+		return document.querySelector(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`);
+	}
+	function isChatClose(node) {
+		return Boolean(node && typeof node.closest === "function" && node.closest(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`));
+	}
+	function reportTimeToChat(time) {
+		window.postMessage({ "yt-player-video-progress": time }, location.origin);
+	}
 	function hideSignal(event) {
 		event.stopImmediatePropagation();
 	}
-	function start$3() {
+	function start$4() {
 		if (!isMobileSite()) return () => {};
 		const controller = new AbortController();
 		const original = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
@@ -386,7 +471,7 @@
 	}
 	var background_play_default = {
 		id: "background-play",
-		start: start$3
+		start: start$4
 	};
 	var QUALITY_HEIGHT = {
 		highres: 4320,
@@ -425,7 +510,7 @@
 		if (id === applied.get(player)) return;
 		if (applyMaxQuality(player)) applied.set(player, id);
 	}
-	function start$2() {
+	function start$3() {
 		const controller = new AbortController();
 		const stop = () => controller.abort();
 		document.addEventListener("playing", (event) => {
@@ -442,7 +527,326 @@
 	var max_quality_default = {
 		id: "max-quality",
 		frames: true,
-		start: start$2
+		start: start$3
+	};
+	var SVG = "http://www.w3.org/2000/svg";
+	function closeIcon() {
+		const svg = document.createElementNS(SVG, "svg");
+		svg.setAttribute("viewBox", "0 0 24 24");
+		svg.setAttribute("width", "24");
+		svg.setAttribute("height", "24");
+		svg.setAttribute("aria-hidden", "true");
+		const path = document.createElementNS(SVG, "path");
+		path.setAttribute("d", "M5 5 19 19M19 5 5 19");
+		path.setAttribute("fill", "none");
+		path.setAttribute("stroke", "currentColor");
+		path.setAttribute("stroke-width", "2");
+		path.setAttribute("stroke-linecap", "round");
+		svg.append(path);
+		return svg;
+	}
+	var PREFIX$1 = "tubekit-mobile-chat";
+	var MESSAGE_KEY = PREFIX$1;
+	var READY = "ready";
+	var CLOSE = "close";
+	var CLOSE_ID = `${PREFIX$1}-close`;
+	var JUMP_SECONDS = 3;
+	var REWIND_SECONDS = 1;
+	function createCloseButton() {
+		const button = document.createElement("button");
+		button.id = CLOSE_ID;
+		button.type = "button";
+		button.setAttribute("aria-label", "닫기");
+		button.style.cssText = "display:flex;align-items:center;justify-content:center;width:40px;height:40px;padding:8px;border:0;background:none;color:inherit;cursor:pointer";
+		button.append(closeIcon());
+		return button;
+	}
+	function startInChat() {
+		const controller = new AbortController();
+		const { signal } = controller;
+		const replay = isChatReplayPage();
+		let observer = null;
+		let ready = false;
+		let time = null;
+		let reported = null;
+		const tell = (message) => window.parent.postMessage({ [MESSAGE_KEY]: message }, MOBILE_ORIGIN);
+		const reportTime = () => {
+			if (!replay || !ready || time === null) return;
+			if (reported === null || Math.abs(time - reported) > JUMP_SECONDS) reportTimeToChat(time + REWIND_SECONDS);
+			reportTimeToChat(time);
+			reported = time;
+		};
+		const prepareClose = () => {
+			const holder = findChatCloseHolder();
+			if (!holder) return;
+			if (!replay && !holder.querySelector("button")) holder.append(createCloseButton());
+			if (ready || !holder.querySelector("button")) return;
+			ready = true;
+			tell(READY);
+			reportTime();
+		};
+		const connect = () => {
+			observer = new MutationObserver(prepareClose);
+			observer.observe(document, {
+				childList: true,
+				subtree: true
+			});
+			document.addEventListener("click", (event) => {
+				if (isChatClose(event.target)) tell(CLOSE);
+			}, {
+				capture: true,
+				signal
+			});
+			prepareClose();
+		};
+		window.addEventListener("message", (event) => {
+			if (event.origin !== "https://m.youtube.com" || event.source !== window.parent) return;
+			const message = event.data?.[MESSAGE_KEY];
+			if (!message) return;
+			if (Number.isFinite(message.time)) time = message.time;
+			if (!observer) connect();
+			else reportTime();
+		}, { signal });
+		return () => {
+			controller.abort();
+			observer?.disconnect();
+			document.getElementById(CLOSE_ID)?.remove();
+		};
+	}
+	var CONNECT_INTERVAL = 500;
+	var MAX_PLAYER_SHARE = .7;
+	function openPanel(chat, title, onClose) {
+		const controller = new AbortController();
+		const { signal } = controller;
+		let timer = 0;
+		const root = document.createElement("div");
+		root.className = `${PREFIX$1}-panel`;
+		const dark = isDarkPage();
+		root.classList.toggle(`${PREFIX$1}-dark`, dark);
+		const playerBottom = mobilePlayerBottom();
+		if (playerBottom > 0 && playerBottom < window.innerHeight * MAX_PLAYER_SHARE) root.style.setProperty(`--${PREFIX$1}-top`, `${playerBottom}px`);
+		const frame = document.createElement("iframe");
+		frame.title = title;
+		frame.src = chatAddress(chat, dark);
+		const close = document.createElement("button");
+		close.type = "button";
+		close.setAttribute("aria-label", "닫기");
+		close.append(closeIcon());
+		close.addEventListener("click", onClose);
+		root.append(frame, close);
+		const sendTime = () => {
+			const player = findPlayer();
+			const videoId = currentVideoId(player);
+			const known = !isAdShowing(player) && playerFollowsVideo(player, videoId);
+			frame.contentWindow?.postMessage({ [MESSAGE_KEY]: { time: known ? playbackTime(player) : null } }, DESKTOP_ORIGIN);
+		};
+		const connect = () => {
+			sendTime();
+			timer = setTimeout(connect, CONNECT_INTERVAL);
+		};
+		window.addEventListener("message", (event) => {
+			if (event.origin !== "https://www.youtube.com" || event.source !== frame.contentWindow) return;
+			const message = event.data?.[MESSAGE_KEY];
+			if (message === "close") onClose();
+			if (message !== "ready") return;
+			clearTimeout(timer);
+			root.classList.add(`${PREFIX$1}-ready`);
+			sendTime();
+		}, { signal });
+		for (const type of ["timeupdate", "seeking"]) document.addEventListener(type, (event) => {
+			if (playerOfMediaEvent(event)) sendTime();
+		}, {
+			capture: true,
+			signal
+		});
+		frame.addEventListener("load", () => {
+			clearTimeout(timer);
+			if (root.classList.contains(`tubekit-mobile-chat-ready`)) sendTime();
+			else connect();
+		}, { signal });
+		document.body.append(root);
+		return () => {
+			controller.abort();
+			clearTimeout(timer);
+			root.remove();
+		};
+	}
+	var STYLE_ID$1 = `${PREFIX$1}-styles`;
+	var css$1 = `
+  .${PREFIX$1}-open {
+    display: block;
+    box-sizing: border-box;
+    width: calc(100% - 24px);
+    height: 40px;
+    margin: 4px 12px 12px;
+    border: 0;
+    border-radius: 20px;
+    background: rgba(0, 0, 0, 0.05);
+    color: #0f0f0f;
+    font: 500 14px/40px Roboto, Arial, sans-serif;
+  }
+  .${PREFIX$1}-open.${PREFIX$1}-dark {
+    background: rgba(255, 255, 255, 0.1);
+    color: #f1f1f1;
+  }
+  .${PREFIX$1}-panel {
+    position: fixed;
+    top: var(--${PREFIX$1}-top, calc(48px + min(100vw, 100vh) * 9 / 16));
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    background: #fff;
+    color: #0f0f0f;
+  }
+  .${PREFIX$1}-panel.${PREFIX$1}-dark {
+    background: #0f0f0f;
+    color: #f1f1f1;
+  }
+  .${PREFIX$1}-panel iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+  .${PREFIX$1}-panel button {
+    position: absolute;
+    top: 4px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .${PREFIX$1}-panel.${PREFIX$1}-ready button { display: none; }
+`;
+	function addStyles$1() {
+		if (document.getElementById(STYLE_ID$1)) return;
+		const style = document.createElement("style");
+		style.id = STYLE_ID$1;
+		style.textContent = css$1;
+		(document.head || document.documentElement).append(style);
+	}
+	function removeStyles() {
+		document.getElementById(STYLE_ID$1)?.remove();
+	}
+	var RETRY_DELAY = 5e3;
+	var MAX_REQUESTS = 3;
+	function start$2() {
+		if (!isMobileSite()) return () => {};
+		const controller = new AbortController();
+		const { signal } = controller;
+		let videoId = null;
+		let chat = null;
+		let waiting = false;
+		let requests = 0;
+		let request = null;
+		let timer = 0;
+		let button = null;
+		let closePanel = null;
+		let observing = false;
+		const close = () => {
+			closePanel?.();
+			closePanel = null;
+		};
+		const reset = () => {
+			close();
+			request?.abort();
+			request = null;
+			clearTimeout(timer);
+			button?.remove();
+			button = null;
+			chat = null;
+			requests = 0;
+		};
+		const placeButton = () => {
+			const info = findMobileVideoInfo();
+			if (!info) return;
+			if (!button) {
+				addStyles$1();
+				button = document.createElement("button");
+				button.type = "button";
+				button.className = `${PREFIX$1}-open`;
+				button.textContent = chat.replay ? "채팅 다시보기" : "실시간 채팅";
+				button.addEventListener("click", () => {
+					if (!closePanel) closePanel = openPanel(chat, button.textContent, close);
+				});
+			}
+			button.classList.toggle(`${PREFIX$1}-dark`, isDarkPage());
+			if (info.nextElementSibling !== button) info.after(button);
+		};
+		const askForChat = async () => {
+			waiting = false;
+			requests += 1;
+			const own = new AbortController();
+			request = own;
+			try {
+				const found = await requestChat(videoId, own.signal);
+				if (own.signal.aborted) return;
+				chat = found;
+				check();
+			} catch {
+				if (own.signal.aborted || requests >= MAX_REQUESTS) return;
+				timer = setTimeout(askForChat, RETRY_DELAY);
+			}
+		};
+		const observer = new MutationObserver(() => check());
+		const observeWhileNeeded = () => {
+			const needed = waiting || Boolean(chat);
+			if (needed === observing) return;
+			observing = needed;
+			if (needed) observer.observe(document, {
+				childList: true,
+				subtree: true
+			});
+			else observer.disconnect();
+		};
+		function check() {
+			const next = isVideoPage() ? urlVideoId() : null;
+			if (next !== videoId) {
+				reset();
+				videoId = next;
+				waiting = Boolean(next);
+			}
+			if (waiting) {
+				const player = findPlayer();
+				const live = playerFollowsVideo(player, videoId) ? isLiveContent(player) : null;
+				if (live) askForChat();
+				else if (live === false) waiting = false;
+			}
+			if (chat) placeButton();
+			observeWhileNeeded();
+		}
+		for (const type of [
+			"state-navigatestart",
+			"state-navigateend",
+			"popstate"
+		]) window.addEventListener(type, check, { signal });
+		for (const type of [
+			"loadstart",
+			"loadedmetadata",
+			"playing"
+		]) document.addEventListener(type, check, {
+			capture: true,
+			signal
+		});
+		check();
+		return () => {
+			controller.abort();
+			observer.disconnect();
+			reset();
+			removeStyles();
+		};
+	}
+	var mobile_chat_default = {
+		id: "mobile-chat",
+		start: start$2,
+		startInChat
 	};
 	var SCRIPT_ID = "tubekit";
 	function createBorrowedRegion({ pane, root, find, markerName, fallbackHome, yieldsToYouTubeMoves = false }) {
@@ -2068,7 +2472,8 @@
 			id: "video-rotation",
 			start
 		},
-		background_play_default
+		background_play_default,
+		mobile_chat_default
 	];
 	function inFrame() {
 		try {
@@ -2078,5 +2483,6 @@
 		}
 	}
 	var framed = inFrame();
-	for (const feature of features_default) if (!framed || feature.frames) feature.start();
+	for (const feature of features_default) if (isChatPage()) feature.startInChat?.();
+	else if (!framed || feature.frames) feature.start();
 })();

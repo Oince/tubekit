@@ -17,6 +17,7 @@ https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
 | 최고 화질 자동 선택 | 4K까지 가장 높은 화질로 바꿉니다. | O | O | O |
 | 영상 회전 | 플레이어의 회전 버튼으로 90°씩 돌립니다. | O | | |
 | 백그라운드 재생 | Safari를 나가거나 화면을 잠가도 이어 듣습니다. | | O | |
+| 모바일 채팅 | 생방송의 채팅과 지난 방송의 채팅 다시보기를 영상 아래에 엽니다. | | O | |
 
 ## 개발
 

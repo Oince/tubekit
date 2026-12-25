@@ -190,6 +190,11 @@ export async function startMain() {
       started.push(feature.id);
       return runStart(start);
     };
+    const startInChat = feature.startInChat;
+    if (startInChat) feature.startInChat = () => {
+      started.push(`${feature.id} in chat`);
+      return runStart(startInChat);
+    };
   }
   await import('../src/main.js');
   return { features, started };
@@ -215,6 +220,8 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
   quality = [],
   playerState = 1,
   contentRect = { left: 0, top: 0, width: 441, height: 784 },
+  live = false,
+  time = 0,
   watch = element.closest('ytd-watch-flexy') || document.querySelector('ytd-watch-flexy'),
 } = {}) {
   const player = {
@@ -227,6 +234,8 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
     quality,
     playerState,
     contentRect,
+    live,
+    time,
     qualityCalls: [],
     updates: [],
     resizes: 0,
@@ -237,7 +246,8 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
   element.getAvailableQualityData = () => player.quality;
   element.setPlaybackQualityRange = (...args) => { player.qualityCalls.push(args); };
   element.getVideoAspectRatio = () => player.aspect;
-  element.getPlayerResponse = () => ({ videoDetails: { videoId: player.responseId, keywords: player.keywords } });
+  element.getPlayerResponse = () => ({ videoDetails: { videoId: player.responseId, keywords: player.keywords, isLiveContent: player.live } });
+  element.getCurrentTime = () => player.time;
   element.getVideoContentRect = () => player.contentRect;
   element.updateVideoData = data => {
     player.updates.push(data.keywords);

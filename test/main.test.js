@@ -87,3 +87,12 @@ test('video-rotation: rotating beside the comments panel neither tears it down n
   expect(document.documentElement.classList.contains('tubekit-active')).toBe(true);
   expect(document.documentElement.classList.contains('tubekit-suspended')).toBe(false);
 });
+
+test.each([
+  ['a frame', true],
+  ['its own window', false],
+])('chat page in %s: only the chat side of mobile-chat runs', async (_, frame) => {
+  loadPage({ url: 'https://www.youtube.com/live_chat?v=abcdefghijk', frame });
+  const { started } = await startMain();
+  expect(started).toStrictEqual(['mobile-chat in chat']);
+});

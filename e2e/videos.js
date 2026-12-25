@@ -2,6 +2,7 @@ export const VIDEOS = {
   general: 'aqz-KE-bpKQ',
   chapters: 'nP-nMZpLM1A',
   liveReplay: 'IwYSJ4ne7GM',
+  liveNow: '1k5dM9-_DyA',
   shorts: 'TmpONcnogQI',
 };
 

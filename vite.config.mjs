@@ -21,7 +21,6 @@ export default defineConfig({
         author: 'Oince',
         description: '개인용 YouTube 편의 기능 모음.',
         match: ['https://www.youtube.com/*', 'https://m.youtube.com/*', 'https://www.youtube-nocookie.com/*'],
-        exclude: ['https://www.youtube.com/live_chat*'],
         'run-at': 'document-start',
         grant: ['window.onurlchange'],
         downloadURL: RAW_URL,

@@ -4,6 +4,8 @@ const WATCH_SELECTOR = 'ytd-watch-flexy';
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const SHORTS_PATH = /^\/shorts\/([^/]+)\/?$/;
 const EMBED_SHORTS_OR_CHAT_PATH = /^\/(embed|shorts|live_chat)(\/|$)/;
+const CHAT_PATH = /^\/live_chat(_replay)?(\/|$)/;
+const CHAT_REPLAY_PATH = /^\/live_chat_replay(\/|$)/;
 const PLAYING_STATE = 1;
 const STOPPED_STATES = [-1, 0, 5];
 
@@ -84,6 +86,14 @@ export function shortsVideoId() {
 
 export function isEmbedShortsOrChatPage() {
   return EMBED_SHORTS_OR_CHAT_PATH.test(location.pathname);
+}
+
+export function isChatPage() {
+  return CHAT_PATH.test(location.pathname);
+}
+
+export function isChatReplayPage() {
+  return CHAT_REPLAY_PATH.test(location.pathname);
 }
 
 export function findPlayer() {
@@ -410,4 +420,86 @@ export function supportsVideoPreviewAnchoring() {
     CSS.supports('position-anchor', '--a') &&
     CSS.supports('top', 'anchor(top)') &&
     CSS.supports('width', 'anchor-size(width)');
+}
+
+export const DESKTOP_ORIGIN = 'https://www.youtube.com';
+export const MOBILE_ORIGIN = 'https://m.youtube.com';
+const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
+const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
+const CHAT_CLOSE_SELECTOR = '#close-button';
+const DARK_BELOW = 128;
+
+export function findMobileVideoInfo() {
+  return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
+}
+
+export function mobilePlayerBottom() {
+  return document.querySelector(MOBILE_PLAYER_AREA_SELECTOR)?.getBoundingClientRect().bottom || 0;
+}
+
+export function isDarkPage() {
+  const channels = getComputedStyle(document.documentElement).backgroundColor.match(/[\d.]+/g)?.map(Number);
+  if (!channels || channels[3] === 0) return false;
+  return Math.max(...channels.slice(0, 3)) < DARK_BELOW;
+}
+
+export function isLiveContent(player) {
+  try {
+    const details = call(player, 'getPlayerResponse')?.videoDetails;
+    return details ? Boolean(details.isLiveContent) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function playbackTime(player) {
+  try {
+    const time = call(player, 'getCurrentTime');
+    return Number.isFinite(time) ? time : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function requestChat(videoId, signal) {
+  const response = await fetch('/youtubei/v1/next?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      context: { client: { clientName: 'WEB', clientVersion: window.ytcfg.get('INNERTUBE_CLIENT_VERSION') } },
+      videoId,
+    }),
+    signal,
+  });
+  if (!response.ok) throw new Error(`chat request failed with ${response.status}`);
+  const data = await response.json();
+  const chat = data.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
+  if (!chat) return null;
+  if (!chat.isReplay) return { replay: false, videoId };
+  const continuation = chat.continuations?.[0]?.reloadContinuationData?.continuation;
+  return continuation ? { replay: true, continuation } : null;
+}
+
+export function chatAddress(chat, dark) {
+  const url = new URL(chat.replay ? '/live_chat_replay' : '/live_chat', DESKTOP_ORIGIN);
+  if (chat.replay) {
+    url.searchParams.set('continuation', decodeURIComponent(chat.continuation));
+  } else {
+    url.searchParams.set('v', chat.videoId);
+    url.searchParams.set('embed_domain', new URL(MOBILE_ORIGIN).hostname);
+  }
+  if (dark) url.searchParams.set('dark_theme', '1');
+  return url.href;
+}
+
+export function findChatCloseHolder() {
+  return document.querySelector(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`);
+}
+
+export function isChatClose(node) {
+  return Boolean(node && typeof node.closest === 'function' && node.closest(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`));
+}
+
+export function reportTimeToChat(time) {
+  window.postMessage({ 'yt-player-video-progress': time }, location.origin);
 }
