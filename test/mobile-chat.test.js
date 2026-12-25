@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { advance, fakePlayer, fire, loadPage, onCleanup, startFeature } from './helpers.js';
 
@@ -30,7 +31,9 @@ async function watchPage({ videoId = 'A', live = true, ...options } = {}) {
       <ytm-single-column-watch-next-results-renderer><ytm-slim-video-metadata-section-renderer></ytm-slim-video-metadata-section-renderer><div id="list"></div></ytm-single-column-watch-next-results-renderer>`,
     ...options,
   });
-  vi.stubGlobal('ytcfg', { get: () => '2.0' });
+  const { config = {}, cookie } = options;
+  vi.stubGlobal('ytcfg', { get: name => ({ INNERTUBE_CLIENT_VERSION: '2.0', ...config })[name] });
+  if (cookie) document.cookie = cookie;
   vi.stubGlobal('fetch', vi.fn(async (_, { body }) => {
     const id = JSON.parse(body).videoId;
     requested.push(id);
@@ -86,6 +89,25 @@ test('a dark page opens a dark chat', async () => {
   document.documentElement.style.backgroundColor = 'rgb(15, 15, 15)';
   openButton().click();
   expect(new URL(panel().querySelector('iframe').src).searchParams.get('dark_theme')).toBe('1');
+});
+
+test('a signed-in viewer asks as themselves so that a members-only chat is found', async () => {
+  answers.A = REPLAY;
+  await watchPage({
+    config: { LOGGED_IN: true, SESSION_INDEX: 1, DELEGATED_SESSION_ID: 'channel' },
+    cookie: 'SAPISID=secret/1',
+  });
+  await vi.waitFor(() => expect(openButton()).toBeTruthy());
+  const { headers } = fetch.mock.calls[0][1];
+  const [, time, hash] = /^SAPISIDHASH (\d+)_([0-9a-f]{40})$/.exec(headers.authorization);
+  expect(hash).toBe(createHash('sha1').update(`${time} secret/1 ${MOBILE}`).digest('hex'));
+  expect(headers).toMatchObject({ 'x-goog-authuser': '1', 'x-goog-pageid': 'channel' });
+});
+
+test('a signed-out viewer asks without any login header', async () => {
+  answers.A = LIVE;
+  await watchPage({ config: { LOGGED_IN: false }, cookie: 'SAPISID=secret' });
+  expect(fetch.mock.calls[0][1].headers).toStrictEqual({ 'content-type': 'application/json' });
 });
 
 test('a live video whose chat is off gets no button', async () => {

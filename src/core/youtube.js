@@ -428,6 +428,7 @@ const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
 const CHAT_CLOSE_SELECTOR = '#close-button';
 const DARK_BELOW = 128;
+const LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
 
 export function findMobileVideoInfo() {
   return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
@@ -461,10 +462,25 @@ export function playbackTime(player) {
   }
 }
 
+async function loginHeaders() {
+  const secret = window.ytcfg.get('LOGGED_IN') && LOGIN_COOKIE.exec(document.cookie)?.[1];
+  if (!secret) return {};
+  const time = Math.floor(Date.now() / 1000);
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${time} ${secret} ${location.origin}`));
+  const hash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const headers = {
+    authorization: `SAPISIDHASH ${time}_${hash}`,
+    'x-goog-authuser': String(window.ytcfg.get('SESSION_INDEX') ?? 0),
+  };
+  const channel = window.ytcfg.get('DELEGATED_SESSION_ID');
+  if (channel) headers['x-goog-pageid'] = channel;
+  return headers;
+}
+
 export async function requestChat(videoId, signal) {
   const response = await fetch('/youtubei/v1/next?prettyPrint=false', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...await loginHeaders() },
     body: JSON.stringify({
       context: { client: { clientName: 'WEB', clientVersion: window.ytcfg.get('INNERTUBE_CLIENT_VERSION') } },
       videoId,

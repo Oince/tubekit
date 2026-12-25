@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.0
+// @version      0.10.1
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -377,6 +377,7 @@
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
 	var CHAT_CLOSE_SELECTOR = "#close-button";
 	var DARK_BELOW = 128;
+	var LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
 	function findMobileVideoInfo() {
 		return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
 	}
@@ -404,10 +405,26 @@
 			return null;
 		}
 	}
+	async function loginHeaders() {
+		const secret = window.ytcfg.get("LOGGED_IN") && LOGIN_COOKIE.exec(document.cookie)?.[1];
+		if (!secret) return {};
+		const time = Math.floor(Date.now() / 1e3);
+		const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(`${time} ${secret} ${location.origin}`));
+		const headers = {
+			authorization: `SAPISIDHASH ${time}_${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+			"x-goog-authuser": String(window.ytcfg.get("SESSION_INDEX") ?? 0)
+		};
+		const channel = window.ytcfg.get("DELEGATED_SESSION_ID");
+		if (channel) headers["x-goog-pageid"] = channel;
+		return headers;
+	}
 	async function requestChat(videoId, signal) {
 		const response = await fetch("/youtubei/v1/next?prettyPrint=false", {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				...await loginHeaders()
+			},
 			body: JSON.stringify({
 				context: { client: {
 					clientName: "WEB",
