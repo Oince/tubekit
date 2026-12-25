@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.3
+// @version      0.10.4
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -376,6 +376,7 @@
 	var MOBILE_VIDEO_INFO_SELECTOR = "ytm-slim-video-metadata-section-renderer";
 	var MOBILE_BELOW_PLAYER_SELECTOR = ".watch-below-the-player";
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
+	var CHAT_REQUEST = "/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)";
 	var CHAT_CLOSE_SELECTOR = "#close-button";
 	var DARK_BELOW = 128;
 	var LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
@@ -389,14 +390,6 @@
 		const channels = getComputedStyle(document.documentElement).backgroundColor.match(/[\d.]+/g)?.map(Number);
 		if (!channels || channels[3] === 0) return false;
 		return Math.max(...channels.slice(0, 3)) < DARK_BELOW;
-	}
-	function isLiveContent(player) {
-		try {
-			const details = call(player, "getPlayerResponse")?.videoDetails;
-			return details ? Boolean(details.isLiveContent) : null;
-		} catch {
-			return null;
-		}
 	}
 	function playbackTime(player) {
 		try {
@@ -419,8 +412,11 @@
 		if (channel) headers["x-goog-pageid"] = channel;
 		return headers;
 	}
+	function canRequestChat() {
+		return Boolean(window.ytcfg?.get?.("INNERTUBE_CLIENT_VERSION"));
+	}
 	async function requestChat(videoId, signal) {
-		const response = await fetch("/youtubei/v1/next?prettyPrint=false", {
+		const response = await fetch(CHAT_REQUEST, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -848,12 +844,7 @@
 				videoId = next;
 				waiting = Boolean(next);
 			}
-			if (waiting) {
-				const player = findPlayer();
-				const live = playerFollowsVideo(player, videoId) ? isLiveContent(player) : null;
-				if (live) askForChat();
-				else if (live === false) waiting = false;
-			}
+			if (waiting && canRequestChat()) askForChat();
 			if (chat) placeButton();
 			observeWhileNeeded();
 		}
@@ -862,6 +853,7 @@
 			"state-navigateend",
 			"popstate"
 		]) window.addEventListener(type, check, { signal });
+		window.navigation?.addEventListener("currententrychange", check, { signal });
 		for (const type of [
 			"loadstart",
 			"loadedmetadata",

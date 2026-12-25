@@ -1,4 +1,4 @@
-import { findMobileVideoInfo, findPlayer, isDarkPage, isLiveContent, isMobileSite, isVideoPage, playerFollowsVideo, requestChat, urlVideoId } from '../../core/youtube.js';
+import { canRequestChat, findMobileVideoInfo, isDarkPage, isMobileSite, isVideoPage, requestChat, urlVideoId } from '../../core/youtube.js';
 import { startInChat } from './chat-page.js';
 import { PREFIX } from './constants.js';
 import { openPanel } from './panel.js';
@@ -87,12 +87,7 @@ function start() {
       videoId = next;
       waiting = Boolean(next);
     }
-    if (waiting) {
-      const player = findPlayer();
-      const live = playerFollowsVideo(player, videoId) ? isLiveContent(player) : null;
-      if (live) askForChat();
-      else if (live === false) waiting = false;
-    }
+    if (waiting && canRequestChat()) askForChat();
     if (chat) placeButton();
     observeWhileNeeded();
   }
@@ -100,6 +95,7 @@ function start() {
   for (const type of ['state-navigatestart', 'state-navigateend', 'popstate']) {
     window.addEventListener(type, check, { signal });
   }
+  window.navigation?.addEventListener('currententrychange', check, { signal });
   for (const type of ['loadstart', 'loadedmetadata', 'playing']) {
     document.addEventListener(type, check, { capture: true, signal });
   }

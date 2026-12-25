@@ -220,7 +220,6 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
   quality = [],
   playerState = 1,
   contentRect = { left: 0, top: 0, width: 441, height: 784 },
-  live = false,
   time = 0,
   watch = element.closest('ytd-watch-flexy') || document.querySelector('ytd-watch-flexy'),
 } = {}) {
@@ -234,7 +233,6 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
     quality,
     playerState,
     contentRect,
-    live,
     time,
     qualityCalls: [],
     updates: [],
@@ -246,7 +244,7 @@ export function fakePlayer(element = document.querySelector('#movie_player'), {
   element.getAvailableQualityData = () => player.quality;
   element.setPlaybackQualityRange = (...args) => { player.qualityCalls.push(args); };
   element.getVideoAspectRatio = () => player.aspect;
-  element.getPlayerResponse = () => ({ videoDetails: { videoId: player.responseId, keywords: player.keywords, isLiveContent: player.live } });
+  element.getPlayerResponse = () => ({ videoDetails: { videoId: player.responseId, keywords: player.keywords } });
   element.getCurrentTime = () => player.time;
   element.getVideoContentRect = () => player.contentRect;
   element.updateVideoData = data => {

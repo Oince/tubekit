@@ -427,6 +427,7 @@ export const MOBILE_ORIGIN = 'https://m.youtube.com';
 const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
 export const MOBILE_BELOW_PLAYER_SELECTOR = '.watch-below-the-player';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
+const CHAT_REQUEST = '/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)';
 const CHAT_CLOSE_SELECTOR = '#close-button';
 const DARK_BELOW = 128;
 const LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
@@ -443,15 +444,6 @@ export function isDarkPage() {
   const channels = getComputedStyle(document.documentElement).backgroundColor.match(/[\d.]+/g)?.map(Number);
   if (!channels || channels[3] === 0) return false;
   return Math.max(...channels.slice(0, 3)) < DARK_BELOW;
-}
-
-export function isLiveContent(player) {
-  try {
-    const details = call(player, 'getPlayerResponse')?.videoDetails;
-    return details ? Boolean(details.isLiveContent) : null;
-  } catch {
-    return null;
-  }
 }
 
 export function playbackTime(player) {
@@ -478,8 +470,12 @@ async function loginHeaders() {
   return headers;
 }
 
+export function canRequestChat() {
+  return Boolean(window.ytcfg?.get?.('INNERTUBE_CLIENT_VERSION'));
+}
+
 export async function requestChat(videoId, signal) {
-  const response = await fetch('/youtubei/v1/next?prettyPrint=false', {
+  const response = await fetch(CHAT_REQUEST, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...await loginHeaders() },
     body: JSON.stringify({

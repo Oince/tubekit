@@ -24,7 +24,7 @@ function send(data, { origin = DESKTOP, source = panel()?.querySelector('iframe'
   window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
 }
 
-async function watchPage({ videoId = 'A', live = true, ...options } = {}) {
+async function watchPage({ videoId = 'A', ...options } = {}) {
   loadPage({
     url: `${MOBILE}/watch?v=${videoId}`,
     body: `<div id="player-container-id"><div id="movie_player"><video></video></div></div>
@@ -41,18 +41,17 @@ async function watchPage({ videoId = 'A', live = true, ...options } = {}) {
     if (bar instanceof Error) throw bar;
     return { ok: true, json: async () => ({ contents: { twoColumnWatchNextResults: { conversationBar: bar } } }) };
   }));
-  const player = fakePlayer(undefined, { videoId, live });
+  const player = fakePlayer(undefined, { videoId });
   const { stop } = await startFeature('mobile-chat');
   await advance(0);
   return { player, stop };
 }
 
-async function moveTo(player, videoId, live = true) {
+async function moveTo(player, videoId) {
   history.pushState(null, '', videoId ? `/watch?v=${videoId}` : '/');
   window.dispatchEvent(new Event('state-navigateend'));
   if (videoId) {
     player.videoId = videoId;
-    player.live = live;
     fire('loadstart');
   }
   await advance(0);
@@ -117,23 +116,37 @@ test('a live video whose chat is off gets no button', async () => {
   expect(openButton()).toBe(null);
 });
 
-test('an ordinary video is not asked about', async () => {
-  await watchPage({ live: false });
-  expect(requested).toStrictEqual([]);
+test('an ordinary video gets no button', async () => {
+  await watchPage();
+  expect(requested).toStrictEqual(['A']);
   expect(openButton()).toBe(null);
 });
 
-test('during an ad the button appears as soon as the player describes the video itself', async () => {
+test('the chat is asked about as soon as the address changes, before YouTube has drawn the video', async () => {
   answers.B = LIVE;
-  const { player } = await watchPage({ live: false });
-  player.element.classList.add('ad-showing');
-  player.responseId = 'ad';
-  await moveTo(player, 'B', false);
-  expect(requested).toStrictEqual([]);
-  player.responseId = 'B';
-  player.live = true;
-  fire('playing');
+  const navigation = new EventTarget();
+  vi.stubGlobal('navigation', navigation);
+  await watchPage();
+  history.pushState(null, '', '/watch?v=B');
+  navigation.dispatchEvent(new Event('currententrychange'));
   await advance(0);
+  expect(requested).toStrictEqual(['A', 'B']);
+  expect(openButton()).toBeTruthy();
+});
+
+test('only the part of the answer about the chat is requested', async () => {
+  await watchPage();
+  expect(new URL(fetch.mock.calls[0][0], MOBILE).searchParams.get('fields')).toMatch(/liveChatRenderer\(isReplay,continuations\)$/);
+});
+
+test('a page that has not loaded its settings yet is asked about once they arrive', async () => {
+  answers.A = LIVE;
+  await watchPage({ config: { INNERTUBE_CLIENT_VERSION: undefined } });
+  expect(requested).toStrictEqual([]);
+  vi.stubGlobal('ytcfg', { get: name => ({ INNERTUBE_CLIENT_VERSION: '2.0' })[name] });
+  document.body.append(document.createElement('div'));
+  await advance(0);
+  expect(requested).toStrictEqual(['A']);
   expect(openButton()).toBeTruthy();
 });
 
@@ -163,11 +176,11 @@ test('moving to another video closes the chat and the new video starts closed', 
 
 test('an answer for the previous video is dropped', async () => {
   answers.A = LIVE;
-  const { player } = await watchPage({ live: false });
+  const { player } = await watchPage();
   let answer;
   fetch.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
   await moveTo(player, 'B');
-  await moveTo(player, 'C', false);
+  await moveTo(player, 'C');
   answer({ ok: true, json: async () => ({ contents: { twoColumnWatchNextResults: { conversationBar: LIVE } } }) });
   await advance(0);
   expect(openButton()).toBe(null);
@@ -299,7 +312,7 @@ test('cleanup removes the chat, the button and the styles', async () => {
 
 test('desktop site: nothing is added', async () => {
   loadPage({ url: `${DESKTOP}/watch?v=A`, body: '<div id="movie_player"><video></video></div>' });
-  fakePlayer(undefined, { live: true });
+  fakePlayer();
   await startFeature('mobile-chat');
   fire('playing');
   await advance(0);
