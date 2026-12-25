@@ -6,6 +6,11 @@ const CONNECT_INTERVAL = 500;
 const MAX_PLAYER_SHARE = 0.7;
 
 export function openPanel(chat, title, onClose) {
+  const pageTop = window.scrollY;
+  const dismiss = () => {
+    onClose();
+    if (window.scrollY !== pageTop) window.scrollTo(0, pageTop);
+  };
   const controller = new AbortController();
   const { signal } = controller;
   let timer = 0;
@@ -27,7 +32,7 @@ export function openPanel(chat, title, onClose) {
   close.type = 'button';
   close.setAttribute('aria-label', '닫기');
   close.append(closeIcon());
-  close.addEventListener('click', onClose);
+  close.addEventListener('click', dismiss);
   root.append(frame, close);
 
   const sendTime = () => {
@@ -45,7 +50,7 @@ export function openPanel(chat, title, onClose) {
   window.addEventListener('message', event => {
     if (event.origin !== DESKTOP_ORIGIN || event.source !== frame.contentWindow) return;
     const message = event.data?.[MESSAGE_KEY];
-    if (message === CLOSE) onClose();
+    if (message === CLOSE) dismiss();
     if (message !== READY) return;
     clearTimeout(timer);
     root.classList.add(`${PREFIX}-ready`);

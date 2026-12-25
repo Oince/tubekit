@@ -28,7 +28,7 @@ async function watchPage({ videoId = 'A', live = true, ...options } = {}) {
   loadPage({
     url: `${MOBILE}/watch?v=${videoId}`,
     body: `<div id="player-container-id"><div id="movie_player"><video></video></div></div>
-      <ytm-single-column-watch-next-results-renderer><ytm-slim-video-metadata-section-renderer></ytm-slim-video-metadata-section-renderer><div id="list"></div></ytm-single-column-watch-next-results-renderer>`,
+      <div class="watch-below-the-player"><ytm-single-column-watch-next-results-renderer><ytm-slim-video-metadata-section-renderer></ytm-slim-video-metadata-section-renderer><div id="list"></div></ytm-single-column-watch-next-results-renderer></div>`,
     ...options,
   });
   const { config = {}, cookie } = options;
@@ -233,6 +233,34 @@ test('the chat closes from its own X and, until the chat page is ready, from the
   openButton().click();
   panel().querySelector('button').click();
   expect(panel()).toBe(null);
+});
+
+test('the page behind an open chat is hidden so that it neither covers the chat nor shows under it', async () => {
+  answers.A = LIVE;
+  await watchPage();
+  const behind = () => getComputedStyle(document.querySelector('.watch-below-the-player')).visibility;
+  expect(behind()).toBe('visible');
+  openButton().click();
+  expect(behind()).toBe('hidden');
+  send({ [KEY]: 'close' });
+  expect(behind()).toBe('visible');
+});
+
+test('closing the chat undoes the scroll the keyboard caused, but moving to another video does not scroll', async () => {
+  answers.A = LIVE;
+  answers.B = LIVE;
+  const { player } = await watchPage();
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(120);
+  openButton().click();
+  scrollY.mockReturnValue(490);
+  send({ [KEY]: 'close' });
+  expect(scrollTo.mock.calls).toStrictEqual([[0, 120]]);
+  openButton().click();
+  scrollY.mockReturnValue(0);
+  await moveTo(player, 'B');
+  expect(panel()).toBe(null);
+  expect(scrollTo).toHaveBeenCalledTimes(1);
 });
 
 test('cleanup removes the chat, the button and the styles', async () => {

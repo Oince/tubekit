@@ -1,3 +1,4 @@
+import { MOBILE_BELOW_PLAYER_SELECTOR } from '../../core/youtube.js';
 import { PREFIX } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;
@@ -33,6 +34,7 @@ const css = `
     background: #0f0f0f;
     color: #f1f1f1;
   }
+  html:has(.${PREFIX}-panel) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
   .${PREFIX}-panel iframe {
     display: block;
     width: 100%;

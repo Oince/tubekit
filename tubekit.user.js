@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.1
+// @version      0.10.2
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -374,6 +374,7 @@
 	var DESKTOP_ORIGIN = "https://www.youtube.com";
 	var MOBILE_ORIGIN = "https://m.youtube.com";
 	var MOBILE_VIDEO_INFO_SELECTOR = "ytm-slim-video-metadata-section-renderer";
+	var MOBILE_BELOW_PLAYER_SELECTOR = ".watch-below-the-player";
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
 	var CHAT_CLOSE_SELECTOR = "#close-button";
 	var DARK_BELOW = 128;
@@ -633,6 +634,11 @@
 	var CONNECT_INTERVAL = 500;
 	var MAX_PLAYER_SHARE = .7;
 	function openPanel(chat, title, onClose) {
+		const pageTop = window.scrollY;
+		const dismiss = () => {
+			onClose();
+			if (window.scrollY !== pageTop) window.scrollTo(0, pageTop);
+		};
 		const controller = new AbortController();
 		const { signal } = controller;
 		let timer = 0;
@@ -649,7 +655,7 @@
 		close.type = "button";
 		close.setAttribute("aria-label", "닫기");
 		close.append(closeIcon());
-		close.addEventListener("click", onClose);
+		close.addEventListener("click", dismiss);
 		root.append(frame, close);
 		const sendTime = () => {
 			const player = findPlayer();
@@ -664,7 +670,7 @@
 		window.addEventListener("message", (event) => {
 			if (event.origin !== "https://www.youtube.com" || event.source !== frame.contentWindow) return;
 			const message = event.data?.[MESSAGE_KEY];
-			if (message === "close") onClose();
+			if (message === "close") dismiss();
 			if (message !== "ready") return;
 			clearTimeout(timer);
 			root.classList.add(`${PREFIX$1}-ready`);
@@ -720,6 +726,7 @@
     background: #0f0f0f;
     color: #f1f1f1;
   }
+  html:has(.${PREFIX$1}-panel) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
   .${PREFIX$1}-panel iframe {
     display: block;
     width: 100%;

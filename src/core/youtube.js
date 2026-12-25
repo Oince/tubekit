@@ -425,6 +425,7 @@ export function supportsVideoPreviewAnchoring() {
 export const DESKTOP_ORIGIN = 'https://www.youtube.com';
 export const MOBILE_ORIGIN = 'https://m.youtube.com';
 const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
+export const MOBILE_BELOW_PLAYER_SELECTOR = '.watch-below-the-player';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
 const CHAT_CLOSE_SELECTOR = '#close-button';
 const DARK_BELOW = 128;
