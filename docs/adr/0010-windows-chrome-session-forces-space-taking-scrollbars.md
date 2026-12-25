@@ -11,6 +11,7 @@
 ## Consequences
 
 - Chrome 경로(`/Applications/Google Chrome.app`)가 `windows-chrome.sh`에 박혀 있다. `npx playwright cli`는 설정의 `executablePath`를 현재 폴더 기준으로 풀기 때문에 저장소 루트에서 실행해야 한다.
+- `windows-chrome.sh`는 맥에서만 쓴다. Windows와 Linux에서 `npm run e2e`는 그 OS에 설치된 Chrome을 찾아 그대로 띄운다. 스크롤바를 강제하지 않으므로, 자리를 차지하지 않으면 `Device setup:`으로 실패한다. `npx playwright cli`는 설정 파일을 그대로 읽으므로 맥이 아니면 환경 변수 `PLAYWRIGHT_MCP_EXECUTABLE_PATH`에 Chrome 경로를 준다.
 - User-Agent와 스크롤바만 Windows이고 엔진은 맥의 Chrome이다. Windows 글꼴(맑은 고딕)과 글자 렌더링, `navigator.platform` 같은 값은 맥 그대로다.
 - YouTube의 2열 경계는 스크롤바를 뺀 콘텐츠 폭 1000px이라, Windows Chrome 세션에서는 창 1014px가 1열이고 1015px부터 2열이다. 그래서 고정 시나리오의 경계 확인은 페이지 스크롤바 폭을 재서 경계를 잡는다. 오버레이 기기는 999/1000px, Windows Chrome은 1014/1015px이다.
 - WebKit 세션은 맥 설정이 "항상"이어도 오버레이로 뜬다. 그래서 맥북에서 "항상"을 쓰는 경우는 재현할 수 없다. 사용자가 그 설정을 쓰지 않으므로 확인 대상이 아니다.

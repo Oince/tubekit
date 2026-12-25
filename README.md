@@ -17,3 +17,19 @@ https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
 | 최고 화질 자동 선택 | 4K까지 가장 높은 화질로 바꿉니다. | O | O | O |
 | 영상 회전 | 플레이어의 회전 버튼으로 90°씩 돌립니다. | O | | |
 | 백그라운드 재생 | Safari를 나가거나 화면을 잠가도 이어 듣습니다. | | O | |
+
+## 개발
+
+macOS, Windows, Linux에서 같은 명령을 씁니다. Node.js 22.13 이상(22.x), 24.x, 26 이상 중 하나가 필요합니다.
+
+```bash
+npm ci
+npm run build
+npm test
+```
+
+실시간 YouTube 확인(`npm run e2e`)에는 Google Chrome과 Playwright WebKit이 더 필요합니다. Chrome은 직접 설치하고, WebKit은 아래 명령으로 받습니다. Linux에서는 끝에 `--with-deps`를 붙입니다.
+
+```bash
+npx playwright install webkit
+```

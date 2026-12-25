@@ -15,7 +15,9 @@ const PROJECTS = [
 
 function launchOptions(options) {
   if (!options?.executablePath) return options;
-  return { ...options, executablePath: resolve(ROOT, options.executablePath) };
+  const { executablePath, ...rest } = options;
+  if (process.platform !== 'darwin') return { ...rest, channel: 'chrome' };
+  return { ...rest, executablePath: resolve(ROOT, executablePath) };
 }
 
 function project({ name, file, scrollbar }) {
