@@ -1,6 +1,7 @@
-import { findChatCloseHolder, isChatClose, isChatReplayPage, MOBILE_ORIGIN, reportTimeToChat } from '../../core/youtube.js';
+import { findChatCloseHolder, isChatClose, isChatHeader, isChatReplayPage, MOBILE_ORIGIN, reportTimeToChat } from '../../core/youtube.js';
 import { closeIcon } from './close-icon.js';
 import { CLOSE, MESSAGE_KEY, PREFIX, READY } from './constants.js';
+import { watchDrag } from './drag-source.js';
 
 const CLOSE_ID = `${PREFIX}-close`;
 const JUMP_SECONDS = 3;
@@ -50,6 +51,7 @@ export function startInChat() {
     document.addEventListener('click', event => {
       if (isChatClose(event.target)) tell(CLOSE);
     }, { capture: true, signal });
+    watchDrag(document, { accepts: isChatHeader, tell: drag => tell({ drag }), signal });
     prepareClose();
   };
 

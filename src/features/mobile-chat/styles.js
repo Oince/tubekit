@@ -1,7 +1,8 @@
 import { MOBILE_BELOW_PLAYER_SELECTOR } from '../../core/youtube.js';
-import { PREFIX } from './constants.js';
+import { PREFIX, SETTLE_TIME } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;
+const HANDLE_HEIGHT = 24;
 
 const css = `
   .${PREFIX}-open {
@@ -34,16 +35,41 @@ const css = `
     background: #0f0f0f;
     color: #f1f1f1;
   }
-  html:has(.${PREFIX}-panel) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX}-panel.${PREFIX}-dragging {
+    z-index: 9999;
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
+  }
+  .${PREFIX}-panel.${PREFIX}-settling {
+    transition: transform ${SETTLE_TIME}ms ease-out;
+    pointer-events: none;
+  }
+  html:has(.${PREFIX}-panel:not(.${PREFIX}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX}-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: ${HANDLE_HEIGHT}px;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .${PREFIX}-handle::before {
+    content: '';
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: 0.3;
+  }
   .${PREFIX}-panel iframe {
     display: block;
     width: 100%;
-    height: 100%;
+    height: calc(100% - ${HANDLE_HEIGHT}px);
     border: 0;
   }
   .${PREFIX}-panel button {
     position: absolute;
-    top: 4px;
+    top: ${HANDLE_HEIGHT + 4}px;
     right: 8px;
     display: flex;
     align-items: center;

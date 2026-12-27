@@ -4,6 +4,7 @@ import { environmentError, expect, settledWatch, startPlayback, test } from './f
 const ORIGIN = 'https://m.youtube.com';
 const OPEN = '.tubekit-mobile-chat-open';
 const PANEL = '.tubekit-mobile-chat-panel';
+const HANDLE = '.tubekit-mobile-chat-handle';
 const MESSAGE = 'yt-live-chat-text-message-renderer';
 const CLOSE = 'yt-live-chat-header-renderer > #close-button button';
 const START = 1200;
@@ -25,6 +26,7 @@ async function openChat(page, label) {
   const chat = page.frameLocator(`${PANEL} iframe`);
   await expect(chat.locator(MESSAGE).first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator(PANEL)).toHaveClass(/tubekit-mobile-chat-ready/);
+  await expect(page.locator(HANDLE)).toBeVisible();
   const [player, panel] = await Promise.all([page.locator('#player-container-id').boundingBox(), page.locator(PANEL).boundingBox()]);
   expect(Math.abs(panel.y - (player.y + player.height))).toBeLessThanOrEqual(1);
   expect(Math.round(panel.y + panel.height)).toBe(page.viewportSize().height);

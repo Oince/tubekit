@@ -300,6 +300,93 @@ test('the page is put back as soon as the keyboard goes away, while the chat sti
   expect(scrollTo).toHaveBeenCalledTimes(1);
 });
 
+const PANEL_HEIGHT = 400;
+
+function touch(target, type, y, id = 1) {
+  const point = { identifier: id, screenY: 300 + y };
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  target.dispatchEvent(Object.assign(event, { touches: type === 'touchstart' || type === 'touchmove' ? [point] : [], changedTouches: [point] }));
+  return event;
+}
+
+function dragHandle(distances, { end = 'touchend' } = {}) {
+  const handle = panel().querySelector(`.${KEY}-handle`);
+  Object.defineProperty(panel(), 'offsetHeight', { configurable: true, value: PANEL_HEIGHT });
+  touch(handle, 'touchstart', 0);
+  for (const y of distances) touch(handle, 'touchmove', y);
+  touch(handle, end, distances.at(-1));
+}
+
+test('the chat follows the handle down with the page showing behind it, and closes when let go far enough', async () => {
+  answers.A = LIVE;
+  await watchPage();
+  openButton().click();
+  const behind = () => getComputedStyle(document.querySelector('.watch-below-the-player')).visibility;
+  const seen = [];
+  panel().addEventListener('touchmove', () => seen.push([panel().style.transform, behind()]));
+  dragHandle([60, 100]);
+  expect(seen).toStrictEqual([['translateY(60px)', 'visible'], ['translateY(100px)', 'visible']]);
+  expect(panel().style.transform).toBe(`translateY(${PANEL_HEIGHT}px)`);
+  await advance(200);
+  expect(panel()).toBe(null);
+  openButton().click();
+  expect(panel().style.transform).toBe('');
+});
+
+test('a drag that starts on the header inside the chat page moves and closes the chat too', async () => {
+  answers.A = LIVE;
+  await watchPage();
+  openButton().click();
+  const drag = (phase, distance, options) => send({ [KEY]: { drag: { phase, distance } } }, options);
+  drag('start', 5, { origin: 'https://example.com' });
+  drag('start', 'x');
+  expect(panel().style.transform).toBe('');
+  drag('start', 5);
+  drag('move', 120);
+  expect(panel().style.transform).toBe('translateY(120px)');
+  drag('end', 120);
+  await advance(200);
+  expect(panel()).toBe(null);
+});
+
+test.each([
+  ['a drag shorter than the one that closes comments', [60, 99]],
+  ['a drag brought back up', [200, 40]],
+  ['a drag upwards', [-60, -90]],
+  ['a drag the system interrupts', [200], { end: 'touchcancel' }],
+])('%s puts the chat back', async (_, distances, options) => {
+  answers.A = LIVE;
+  await watchPage();
+  openButton().click();
+  dragHandle(distances, options);
+  await advance(200);
+  expect(panel().style.transform).toBe('');
+  expect(panel().className).toBe(`${KEY}-panel`);
+});
+
+test('while the keyboard is open, dragging the handle only puts the keyboard away', async () => {
+  answers.A = LIVE;
+  await watchPage();
+  const viewport = Object.assign(new EventTarget(), { height: 714, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(714);
+  const resize = height => {
+    viewport.height = height;
+    viewport.dispatchEvent(new Event('resize'));
+  };
+  openButton().click();
+  const blur = vi.spyOn(panel().querySelector('iframe'), 'blur');
+  resize(384);
+  dragHandle([200]);
+  await advance(200);
+  expect(blur).toHaveBeenCalledTimes(1);
+  expect(panel().style.transform).toBe('');
+  resize(714);
+  dragHandle([200]);
+  await advance(200);
+  expect(panel()).toBe(null);
+});
+
 test('cleanup removes the chat, the button and the styles', async () => {
   answers.A = LIVE;
   const { stop } = await watchPage();
@@ -380,4 +467,31 @@ test('chat page: a chat replay rewinds by a second at the start and after a jump
   chat.time(null);
   chat.time(300);
   expect(chat.reported.slice(2)).toStrictEqual([1200.5, 1200.5, 301, 300]);
+});
+
+test('chat page: dragging anywhere on the header is told, but not a tap, the open menu or the messages', async () => {
+  const chat = await chatPage({ body: `${HEADER('<button></button>').replace('<div', '<b id="title"></b><tp-yt-iron-dropdown></tp-yt-iron-dropdown><div')}<p id="message"></p>` });
+  const title = document.querySelector('#title');
+  touch(title, 'touchstart', 0);
+  expect(touch(title, 'touchmove', 9).defaultPrevented).toBe(false);
+  touch(title, 'touchend', 9);
+  chat.time(null);
+  chat.parent.postMessage.mockClear();
+  for (const selector of ['tp-yt-iron-dropdown', '#message']) {
+    const target = document.querySelector(selector);
+    touch(target, 'touchstart', 0);
+    expect(touch(target, 'touchmove', 50).defaultPrevented).toBe(false);
+    touch(target, 'touchend', 50);
+  }
+  touch(title, 'touchstart', 0);
+  touch(title, 'touchend', 0);
+  expect(chat.told()).toStrictEqual([]);
+  for (const target of [title, document.querySelector('#close-button button')]) {
+    touch(target, 'touchstart', 0);
+    expect(touch(target, 'touchmove', 40).defaultPrevented).toBe(true);
+    touch(target, 'touchmove', 110);
+    touch(target, 'touchend', 110);
+  }
+  const told = [['start', 40], ['move', 110], ['end', 110]].map(([phase, distance]) => ({ drag: { phase, distance } }));
+  expect(chat.told()).toStrictEqual([...told, ...told]);
 });

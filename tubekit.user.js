@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.4
+// @version      0.10.5
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -378,6 +378,7 @@
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
 	var CHAT_REQUEST = "/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)";
 	var CHAT_CLOSE_SELECTOR = "#close-button";
+	var CHAT_MENU_SELECTOR = "tp-yt-iron-dropdown";
 	var DARK_BELOW = 128;
 	var LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
 	function findMobileVideoInfo() {
@@ -459,6 +460,9 @@
 	}
 	function isChatClose(node) {
 		return Boolean(node && typeof node.closest === "function" && node.closest(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`));
+	}
+	function isChatHeader(node) {
+		return Boolean(node && typeof node.closest === "function" && node.closest(CHAT_HEADER_SELECTOR) && !node.closest(CHAT_MENU_SELECTOR));
 	}
 	function reportTimeToChat(time) {
 		window.postMessage({ "yt-player-video-progress": time }, location.origin);
@@ -563,6 +567,51 @@
 	var MESSAGE_KEY = PREFIX$1;
 	var READY = "ready";
 	var CLOSE = "close";
+	function watchDrag(target, { accepts = () => true, tell, signal }) {
+		let drag = null;
+		const find = (event) => [...event.changedTouches].find((touch) => touch.identifier === drag?.id);
+		const finish = (canceled) => {
+			if (drag.moved) tell({
+				phase: canceled ? "cancel" : "end",
+				distance: drag.distance
+			});
+			drag = null;
+		};
+		target.addEventListener("touchstart", (event) => {
+			if (drag || event.touches.length > 1 || !accepts(event.target)) return;
+			const [touch] = event.changedTouches;
+			drag = {
+				id: touch.identifier,
+				startY: touch.screenY,
+				distance: 0,
+				moved: false
+			};
+		}, {
+			passive: true,
+			signal
+		});
+		target.addEventListener("touchmove", (event) => {
+			if (!drag) return;
+			event.preventDefault();
+			const touch = find(event);
+			if (!touch) return;
+			drag.distance = touch.screenY - drag.startY;
+			tell({
+				phase: drag.moved ? "move" : "start",
+				distance: drag.distance
+			});
+			drag.moved = true;
+		}, {
+			passive: false,
+			signal
+		});
+		target.addEventListener("touchend", (event) => {
+			if (find(event)) finish(false);
+		}, { signal });
+		target.addEventListener("touchcancel", (event) => {
+			if (find(event)) finish(true);
+		}, { signal });
+	}
 	var CLOSE_ID = `${PREFIX$1}-close`;
 	var JUMP_SECONDS = 3;
 	var REWIND_SECONDS = 1;
@@ -611,6 +660,11 @@
 				capture: true,
 				signal
 			});
+			watchDrag(document, {
+				accepts: isChatHeader,
+				tell: (drag) => tell({ drag }),
+				signal
+			});
 			prepareClose();
 		};
 		window.addEventListener("message", (event) => {
@@ -625,6 +679,43 @@
 			controller.abort();
 			observer?.disconnect();
 			document.getElementById(CLOSE_ID)?.remove();
+		};
+	}
+	var DRAGGING = `${PREFIX$1}-dragging`;
+	var SETTLING = `${PREFIX$1}-settling`;
+	var CLOSE_DISTANCE = 100;
+	function dragToClose(root, { canStart, onClose }) {
+		let dragging = false;
+		let timer = 0;
+		const moveTo = (offset) => {
+			root.style.transform = `translateY(${offset}px)`;
+		};
+		const settle = (offset, done) => {
+			root.classList.add(SETTLING);
+			moveTo(offset);
+			timer = setTimeout(done, 200);
+		};
+		const rest = () => {
+			root.classList.remove(DRAGGING, SETTLING);
+			root.style.transform = "";
+		};
+		return {
+			follow({ phase, distance }) {
+				if (!Number.isFinite(distance)) return;
+				if (phase === "start") dragging = !root.classList.contains(SETTLING) && canStart();
+				if (!dragging) return;
+				const offset = Math.max(0, distance);
+				if (phase === "start" || phase === "move") {
+					if (offset > 0) root.classList.add(DRAGGING);
+					moveTo(offset);
+					return;
+				}
+				dragging = false;
+				if (phase === "end" && offset >= CLOSE_DISTANCE) settle(root.offsetHeight, onClose);
+				else if (offset > 0) settle(0, rest);
+				else rest();
+			},
+			stop: () => clearTimeout(timer)
 		};
 	}
 	var CONNECT_INTERVAL = 500;
@@ -656,7 +747,9 @@
 		close.setAttribute("aria-label", "닫기");
 		close.append(closeIcon());
 		close.addEventListener("click", dismiss);
-		root.append(frame, close);
+		const handle = document.createElement("div");
+		handle.className = `${PREFIX$1}-handle`;
+		root.append(handle, frame, close);
 		const sendTime = () => {
 			const player = findPlayer();
 			const videoId = currentVideoId(player);
@@ -671,6 +764,7 @@
 			if (event.origin !== "https://www.youtube.com" || event.source !== frame.contentWindow) return;
 			const message = event.data?.[MESSAGE_KEY];
 			if (message === "close") dismiss();
+			if (message?.drag) drag.follow(message.drag);
 			if (message !== "ready") return;
 			clearTimeout(timer);
 			root.classList.add(`${PREFIX$1}-ready`);
@@ -694,14 +788,27 @@
 			typing = document.documentElement.clientHeight - viewport.height * viewport.scale > MIN_KEYBOARD_HEIGHT;
 			if (wasTyping && !typing) restorePage();
 		}, { signal });
+		const drag = dragToClose(root, {
+			canStart: () => {
+				if (typing) frame.blur();
+				return !typing;
+			},
+			onClose: dismiss
+		});
+		watchDrag(handle, {
+			tell: drag.follow,
+			signal
+		});
 		document.body.append(root);
 		return () => {
 			controller.abort();
+			drag.stop();
 			clearTimeout(timer);
 			root.remove();
 		};
 	}
 	var STYLE_ID$1 = `${PREFIX$1}-styles`;
+	var HANDLE_HEIGHT = 24;
 	var css$1 = `
   .${PREFIX$1}-open {
     display: block;
@@ -733,16 +840,41 @@
     background: #0f0f0f;
     color: #f1f1f1;
   }
-  html:has(.${PREFIX$1}-panel) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX$1}-panel.${PREFIX$1}-dragging {
+    z-index: 9999;
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
+  }
+  .${PREFIX$1}-panel.${PREFIX$1}-settling {
+    transition: transform 200ms ease-out;
+    pointer-events: none;
+  }
+  html:has(.${PREFIX$1}-panel:not(.${PREFIX$1}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX$1}-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: ${HANDLE_HEIGHT}px;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .${PREFIX$1}-handle::before {
+    content: '';
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: 0.3;
+  }
   .${PREFIX$1}-panel iframe {
     display: block;
     width: 100%;
-    height: 100%;
+    height: calc(100% - ${HANDLE_HEIGHT}px);
     border: 0;
   }
   .${PREFIX$1}-panel button {
     position: absolute;
-    top: 4px;
+    top: 28px;
     right: 8px;
     display: flex;
     align-items: center;

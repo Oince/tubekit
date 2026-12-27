@@ -429,6 +429,7 @@ export const MOBILE_BELOW_PLAYER_SELECTOR = '.watch-below-the-player';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
 const CHAT_REQUEST = '/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)';
 const CHAT_CLOSE_SELECTOR = '#close-button';
+const CHAT_MENU_SELECTOR = 'tp-yt-iron-dropdown';
 const DARK_BELOW = 128;
 const LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
 
@@ -511,6 +512,10 @@ export function findChatCloseHolder() {
 
 export function isChatClose(node) {
   return Boolean(node && typeof node.closest === 'function' && node.closest(`${CHAT_HEADER_SELECTOR} > ${CHAT_CLOSE_SELECTOR}`));
+}
+
+export function isChatHeader(node) {
+  return Boolean(node && typeof node.closest === 'function' && node.closest(CHAT_HEADER_SELECTOR) && !node.closest(CHAT_MENU_SELECTOR));
 }
 
 export function reportTimeToChat(time) {

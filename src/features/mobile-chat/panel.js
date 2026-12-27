@@ -1,6 +1,8 @@
 import { chatAddress, currentVideoId, DESKTOP_ORIGIN, findPlayer, isAdShowing, isDarkPage, mobilePlayerBottom, playbackTime, playerFollowsVideo, playerOfMediaEvent } from '../../core/youtube.js';
 import { closeIcon } from './close-icon.js';
 import { CLOSE, MESSAGE_KEY, PREFIX, READY } from './constants.js';
+import { watchDrag } from './drag-source.js';
+import { dragToClose } from './drag-to-close.js';
 
 const CONNECT_INTERVAL = 500;
 const MAX_PLAYER_SHARE = 0.7;
@@ -37,7 +39,9 @@ export function openPanel(chat, title, onClose) {
   close.setAttribute('aria-label', '닫기');
   close.append(closeIcon());
   close.addEventListener('click', dismiss);
-  root.append(frame, close);
+  const handle = document.createElement('div');
+  handle.className = `${PREFIX}-handle`;
+  root.append(handle, frame, close);
 
   const sendTime = () => {
     const player = findPlayer();
@@ -55,6 +59,7 @@ export function openPanel(chat, title, onClose) {
     if (event.origin !== DESKTOP_ORIGIN || event.source !== frame.contentWindow) return;
     const message = event.data?.[MESSAGE_KEY];
     if (message === CLOSE) dismiss();
+    if (message?.drag) drag.follow(message.drag);
     if (message !== READY) return;
     clearTimeout(timer);
     root.classList.add(`${PREFIX}-ready`);
@@ -79,9 +84,19 @@ export function openPanel(chat, title, onClose) {
     if (wasTyping && !typing) restorePage();
   }, { signal });
 
+  const drag = dragToClose(root, {
+    canStart: () => {
+      if (typing) frame.blur();
+      return !typing;
+    },
+    onClose: dismiss,
+  });
+  watchDrag(handle, { tell: drag.follow, signal });
+
   document.body.append(root);
   return () => {
     controller.abort();
+    drag.stop();
     clearTimeout(timer);
     root.remove();
   };
