@@ -1,4 +1,4 @@
-import { findMobileComments, findMobileCommentsRequest, isMobileSite, isVideoPage, mobileCommentsLoaded, newestCommentsToken, urlVideoId } from '../../core/youtube.js';
+import { findMobileComments, findMobileCommentsRequest, isDarkPage, isMobileSite, isVideoPage, mobileCommentsLoaded, newestCommentsToken, urlVideoId } from '../../core/youtube.js';
 import { NEWEST, POPULAR, PREFIX } from './constants.js';
 import { openMenu } from './menu.js';
 import { sortIcon } from './sort-icon.js';
@@ -68,6 +68,7 @@ function start() {
       openPanel = comments.panel;
       createButton();
     }
+    button.classList.toggle(`${PREFIX}-dark`, isDarkPage());
     if (button.parentNode !== comments.title) comments.title.append(button);
   };
 

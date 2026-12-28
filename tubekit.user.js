@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.11.0
+// @version      0.11.1
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -1190,8 +1190,8 @@
 	function sortIcon() {
 		const svg = document.createElementNS(SVG, "svg");
 		svg.setAttribute("viewBox", "0 0 24 24");
-		svg.setAttribute("width", "24");
-		svg.setAttribute("height", "24");
+		svg.setAttribute("width", "16");
+		svg.setAttribute("height", "16");
 		svg.setAttribute("aria-hidden", "true");
 		const path = document.createElementNS(SVG, "path");
 		path.setAttribute("d", "M2 5.5h20M2 12h14M2 18.5h8");
@@ -1207,17 +1207,17 @@
   .${PREFIX$1}-open {
     display: inline-flex;
     flex: none;
-    align-items: center;
-    align-self: center;
-    gap: 8px;
-    height: 40px;
-    margin: -8px 0 -8px 12px;
-    padding: 0 8px;
+    align-items: baseline;
+    gap: 4px;
+    margin: -11px 0 -11px 8px;
+    padding: 11px 8px;
     border: 0;
     background: none;
-    color: inherit;
-    font: 500 14px/20px Roboto, Arial, sans-serif;
+    color: #606060;
+    font: 400 14px/18px Roboto, Arial, sans-serif;
   }
+  .${PREFIX$1}-open.${PREFIX$1}-dark { color: #aaa; }
+  .${PREFIX$1}-open svg { align-self: center; }
   .${PREFIX$1}-backdrop {
     position: fixed;
     inset: 0;
@@ -1418,6 +1418,7 @@
 				openPanel = comments.panel;
 				createButton();
 			}
+			button.classList.toggle(`${PREFIX$1}-dark`, isDarkPage());
 			if (button.parentNode !== comments.title) comments.title.append(button);
 		};
 		const observer = new MutationObserver(() => check());

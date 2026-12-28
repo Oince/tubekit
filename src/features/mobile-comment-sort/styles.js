@@ -8,17 +8,17 @@ const css = `
   .${PREFIX}-open {
     display: inline-flex;
     flex: none;
-    align-items: center;
-    align-self: center;
-    gap: 8px;
-    height: 40px;
-    margin: -8px 0 -8px 12px;
-    padding: 0 8px;
+    align-items: baseline;
+    gap: 4px;
+    margin: -11px 0 -11px 8px;
+    padding: 11px 8px;
     border: 0;
     background: none;
-    color: inherit;
-    font: 500 14px/20px Roboto, Arial, sans-serif;
+    color: #606060;
+    font: 400 14px/18px Roboto, Arial, sans-serif;
   }
+  .${PREFIX}-open.${PREFIX}-dark { color: #aaa; }
+  .${PREFIX}-open svg { align-self: center; }
   .${PREFIX}-backdrop {
     position: fixed;
     inset: 0;
