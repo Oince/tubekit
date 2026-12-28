@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.10.5
+// @version      0.11.0
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -381,6 +381,17 @@
 	var CHAT_MENU_SELECTOR = "tp-yt-iron-dropdown";
 	var DARK_BELOW = 128;
 	var LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
+	var MOBILE_WATCH_SELECTOR = "ytm-watch";
+	var MOBILE_COMMENTS_SELECTOR = `.${PANEL_COMMENTS_TARGET_ID}`;
+	var MOBILE_COMMENT_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-thread-renderer`;
+	var MOBILE_COMMENTS_HEADER_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comments-header-renderer`;
+	var MOBILE_COMMENTS_TITLE_SELECTOR = ".engagement-panel-section-list-title-and-context-wrapper";
+	var MOBILE_COMMENTS_SCROLLER_SELECTOR = ".engagement-panel-content-wrapper";
+	var COMMENTS_REQUEST_FIELD = 6;
+	var COMMENTS_OPTIONS_FIELD = 4;
+	var COMMENTS_SORT_FIELD = 6;
+	var COMMENTS_PINNED_PREVIEW_FIELD = 37;
+	var NEWEST_SORT = 1;
 	function findMobileVideoInfo() {
 		return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
 	}
@@ -467,10 +478,124 @@
 	function reportTimeToChat(time) {
 		window.postMessage({ "yt-player-video-progress": time }, location.origin);
 	}
+	function findMobileComments() {
+		const panel = document.querySelector(MOBILE_COMMENTS_SELECTOR);
+		const title = panel?.querySelector(MOBILE_COMMENTS_TITLE_SELECTOR);
+		const scroller = panel?.querySelector(MOBILE_COMMENTS_SCROLLER_SELECTOR);
+		return title && scroller ? {
+			panel,
+			title,
+			scroller
+		} : null;
+	}
+	function mobileCommentsLoaded() {
+		return Boolean(document.querySelector(MOBILE_COMMENTS_HEADER_SELECTOR));
+	}
+	function mobileCommentsAnswer() {
+		return document.querySelector(MOBILE_COMMENTS_HEADER_SELECTOR)?.data ?? null;
+	}
+	function decodeToken(token) {
+		const text = atob(decodeURIComponent(token).replace(/-/g, "+").replace(/_/g, "/"));
+		return Uint8Array.from(text, (char) => char.charCodeAt(0));
+	}
+	function encodeToken(bytes) {
+		return encodeURIComponent(btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_"));
+	}
+	function readNumber(bytes, start) {
+		let value = 0;
+		for (let at = start, scale = 1; at < bytes.length; at++, scale *= 128) {
+			value += (bytes[at] & 127) * scale;
+			if (bytes[at] < 128) return {
+				value,
+				end: at + 1
+			};
+		}
+		throw new Error("the token ended inside a number");
+	}
+	function writeNumber(value) {
+		const bytes = [];
+		for (let rest = value;; rest = Math.floor(rest / 128)) {
+			if (rest < 128) return [...bytes, rest];
+			bytes.push(rest % 128 + 128);
+		}
+	}
+	function readFields(bytes) {
+		const fields = [];
+		for (let at = 0; at < bytes.length;) {
+			const tag = readNumber(bytes, at);
+			const number = Math.floor(tag.value / 8);
+			const kind = tag.value % 8;
+			const first = readNumber(bytes, tag.end);
+			if (kind !== 0 && kind !== 2) throw new Error(`the token has an unknown field kind ${kind}`);
+			const end = kind === 2 ? first.end + first.value : first.end;
+			if (end > bytes.length) throw new Error("the token ended inside a field");
+			fields.push({
+				number,
+				bytes: [...bytes.slice(at, end)],
+				content: kind === 2 ? bytes.slice(first.end, end) : null
+			});
+			at = end;
+		}
+		return fields;
+	}
+	function rewriteField(bytes, number, rewrite) {
+		let found = false;
+		const result = readFields(bytes).flatMap((field) => {
+			if (field.number !== number || !field.content) return field.bytes;
+			found = true;
+			const content = rewrite(field.content);
+			return [
+				...writeNumber(number * 8 + 2),
+				...writeNumber(content.length),
+				...content
+			];
+		});
+		if (!found) throw new Error(`the token has no field ${number}`);
+		return result;
+	}
+	function sortByNewest(options) {
+		const fields = readFields(options).filter((field) => field.number !== COMMENTS_PINNED_PREVIEW_FIELD);
+		const sort = fields.find((field) => field.number === COMMENTS_SORT_FIELD);
+		if (!sort) throw new Error("the token has no sort");
+		sort.bytes = [...writeNumber(48), NEWEST_SORT];
+		return fields.flatMap((field) => field.bytes);
+	}
+	function newestCommentsToken(token) {
+		try {
+			return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD, (request) => rewriteField(request, COMMENTS_OPTIONS_FIELD, sortByNewest)));
+		} catch {
+			return null;
+		}
+	}
+	function tokenNamesVideo(token, videoId) {
+		try {
+			return String.fromCharCode(...decodeToken(token)).includes(videoId);
+		} catch {
+			return false;
+		}
+	}
+	function findMobileCommentsRequest(videoId) {
+		const panels = document.querySelector(MOBILE_WATCH_SELECTOR)?.data?.engagementPanels;
+		if (!Array.isArray(panels)) return null;
+		const request = panels.map((panel) => panel?.engagementPanelSectionListRenderer).find((panel) => [panel?.targetId, panel?.panelIdentifier].includes(PANEL_COMMENTS_TARGET_ID))?.content?.sectionListRenderer?.contents?.flatMap((section) => section?.itemSectionRenderer?.contents ?? []).map((item) => item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand).find((command) => typeof command?.token === "string");
+		return request && tokenNamesVideo(request.token, videoId) ? request : null;
+	}
+	function reloadMobileComments(token) {
+		window.dispatchEvent(new CustomEvent("yt-innertube-command", { detail: {
+			commandMetadata: { webCommandMetadata: {
+				sendPost: true,
+				apiUrl: "/youtubei/v1/next"
+			} },
+			continuationCommand: {
+				token,
+				request: "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"
+			}
+		} }));
+	}
 	function hideSignal(event) {
 		event.stopImmediatePropagation();
 	}
-	function start$4() {
+	function start$5() {
 		if (!isMobileSite()) return () => {};
 		const controller = new AbortController();
 		const original = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
@@ -489,7 +614,7 @@
 	}
 	var background_play_default = {
 		id: "background-play",
-		start: start$4
+		start: start$5
 	};
 	var QUALITY_HEIGHT = {
 		highres: 4320,
@@ -528,7 +653,7 @@
 		if (id === applied.get(player)) return;
 		if (applyMaxQuality(player)) applied.set(player, id);
 	}
-	function start$3() {
+	function start$4() {
 		const controller = new AbortController();
 		const stop = () => controller.abort();
 		document.addEventListener("playing", (event) => {
@@ -545,16 +670,16 @@
 	var max_quality_default = {
 		id: "max-quality",
 		frames: true,
-		start: start$3
+		start: start$4
 	};
-	var SVG = "http://www.w3.org/2000/svg";
+	var SVG$1 = "http://www.w3.org/2000/svg";
 	function closeIcon() {
-		const svg = document.createElementNS(SVG, "svg");
+		const svg = document.createElementNS(SVG$1, "svg");
 		svg.setAttribute("viewBox", "0 0 24 24");
 		svg.setAttribute("width", "24");
 		svg.setAttribute("height", "24");
 		svg.setAttribute("aria-hidden", "true");
-		const path = document.createElementNS(SVG, "path");
+		const path = document.createElementNS(SVG$1, "path");
 		path.setAttribute("d", "M5 5 19 19M19 5 5 19");
 		path.setAttribute("fill", "none");
 		path.setAttribute("stroke", "currentColor");
@@ -563,8 +688,8 @@
 		svg.append(path);
 		return svg;
 	}
-	var PREFIX$1 = "tubekit-mobile-chat";
-	var MESSAGE_KEY = PREFIX$1;
+	var PREFIX$2 = "tubekit-mobile-chat";
+	var MESSAGE_KEY = PREFIX$2;
 	var READY = "ready";
 	var CLOSE = "close";
 	function watchDrag(target, { accepts = () => true, tell, signal }) {
@@ -612,7 +737,7 @@
 			if (find(event)) finish(true);
 		}, { signal });
 	}
-	var CLOSE_ID = `${PREFIX$1}-close`;
+	var CLOSE_ID = `${PREFIX$2}-close`;
 	var JUMP_SECONDS = 3;
 	var REWIND_SECONDS = 1;
 	function createCloseButton() {
@@ -681,8 +806,8 @@
 			document.getElementById(CLOSE_ID)?.remove();
 		};
 	}
-	var DRAGGING = `${PREFIX$1}-dragging`;
-	var SETTLING = `${PREFIX$1}-settling`;
+	var DRAGGING = `${PREFIX$2}-dragging`;
+	var SETTLING = `${PREFIX$2}-settling`;
 	var CLOSE_DISTANCE = 100;
 	function dragToClose(root, { canStart, onClose }) {
 		let dragging = false;
@@ -734,11 +859,11 @@
 		const { signal } = controller;
 		let timer = 0;
 		const root = document.createElement("div");
-		root.className = `${PREFIX$1}-panel`;
+		root.className = `${PREFIX$2}-panel`;
 		const dark = isDarkPage();
-		root.classList.toggle(`${PREFIX$1}-dark`, dark);
+		root.classList.toggle(`${PREFIX$2}-dark`, dark);
 		const playerBottom = mobilePlayerBottom();
-		if (playerBottom > 0 && playerBottom < window.innerHeight * MAX_PLAYER_SHARE) root.style.setProperty(`--${PREFIX$1}-top`, `${playerBottom}px`);
+		if (playerBottom > 0 && playerBottom < window.innerHeight * MAX_PLAYER_SHARE) root.style.setProperty(`--${PREFIX$2}-top`, `${playerBottom}px`);
 		const frame = document.createElement("iframe");
 		frame.title = title;
 		frame.src = chatAddress(chat, dark);
@@ -748,7 +873,7 @@
 		close.append(closeIcon());
 		close.addEventListener("click", dismiss);
 		const handle = document.createElement("div");
-		handle.className = `${PREFIX$1}-handle`;
+		handle.className = `${PREFIX$2}-handle`;
 		root.append(handle, frame, close);
 		const sendTime = () => {
 			const player = findPlayer();
@@ -767,7 +892,7 @@
 			if (message?.drag) drag.follow(message.drag);
 			if (message !== "ready") return;
 			clearTimeout(timer);
-			root.classList.add(`${PREFIX$1}-ready`);
+			root.classList.add(`${PREFIX$2}-ready`);
 			sendTime();
 		}, { signal });
 		for (const type of ["timeupdate", "seeking"]) document.addEventListener(type, (event) => {
@@ -807,10 +932,10 @@
 			root.remove();
 		};
 	}
-	var STYLE_ID$1 = `${PREFIX$1}-styles`;
+	var STYLE_ID$2 = `${PREFIX$2}-styles`;
 	var HANDLE_HEIGHT = 24;
-	var css$1 = `
-  .${PREFIX$1}-open {
+	var css$2 = `
+  .${PREFIX$2}-open {
     display: block;
     box-sizing: border-box;
     width: calc(100% - 24px);
@@ -822,13 +947,13 @@
     color: #0f0f0f;
     font: 500 14px/40px Roboto, Arial, sans-serif;
   }
-  .${PREFIX$1}-open.${PREFIX$1}-dark {
+  .${PREFIX$2}-open.${PREFIX$2}-dark {
     background: rgba(255, 255, 255, 0.1);
     color: #f1f1f1;
   }
-  .${PREFIX$1}-panel {
+  .${PREFIX$2}-panel {
     position: fixed;
-    top: var(--${PREFIX$1}-top, calc(48px + min(100vw, 100vh) * 9 / 16));
+    top: var(--${PREFIX$2}-top, calc(48px + min(100vw, 100vh) * 9 / 16));
     right: 0;
     bottom: 0;
     left: 0;
@@ -836,20 +961,20 @@
     background: #fff;
     color: #0f0f0f;
   }
-  .${PREFIX$1}-panel.${PREFIX$1}-dark {
+  .${PREFIX$2}-panel.${PREFIX$2}-dark {
     background: #0f0f0f;
     color: #f1f1f1;
   }
-  .${PREFIX$1}-panel.${PREFIX$1}-dragging {
+  .${PREFIX$2}-panel.${PREFIX$2}-dragging {
     z-index: 9999;
     box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
   }
-  .${PREFIX$1}-panel.${PREFIX$1}-settling {
+  .${PREFIX$2}-panel.${PREFIX$2}-settling {
     transition: transform 200ms ease-out;
     pointer-events: none;
   }
-  html:has(.${PREFIX$1}-panel:not(.${PREFIX$1}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
-  .${PREFIX$1}-handle {
+  html:has(.${PREFIX$2}-panel:not(.${PREFIX$2}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX$2}-handle {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -858,7 +983,7 @@
     -webkit-user-select: none;
     user-select: none;
   }
-  .${PREFIX$1}-handle::before {
+  .${PREFIX$2}-handle::before {
     content: '';
     width: 40px;
     height: 4px;
@@ -866,13 +991,13 @@
     background: currentColor;
     opacity: 0.3;
   }
-  .${PREFIX$1}-panel iframe {
+  .${PREFIX$2}-panel iframe {
     display: block;
     width: 100%;
     height: calc(100% - ${HANDLE_HEIGHT}px);
     border: 0;
   }
-  .${PREFIX$1}-panel button {
+  .${PREFIX$2}-panel button {
     position: absolute;
     top: 28px;
     right: 8px;
@@ -886,21 +1011,21 @@
     background: none;
     color: inherit;
   }
-  .${PREFIX$1}-panel.${PREFIX$1}-ready button { display: none; }
+  .${PREFIX$2}-panel.${PREFIX$2}-ready button { display: none; }
 `;
-	function addStyles$1() {
-		if (document.getElementById(STYLE_ID$1)) return;
+	function addStyles$2() {
+		if (document.getElementById(STYLE_ID$2)) return;
 		const style = document.createElement("style");
-		style.id = STYLE_ID$1;
-		style.textContent = css$1;
+		style.id = STYLE_ID$2;
+		style.textContent = css$2;
 		(document.head || document.documentElement).append(style);
 	}
-	function removeStyles() {
-		document.getElementById(STYLE_ID$1)?.remove();
+	function removeStyles$1() {
+		document.getElementById(STYLE_ID$2)?.remove();
 	}
 	var RETRY_DELAY = 5e3;
 	var MAX_REQUESTS = 3;
-	function start$2() {
+	function start$3() {
 		if (!isMobileSite()) return () => {};
 		const controller = new AbortController();
 		const { signal } = controller;
@@ -931,16 +1056,16 @@
 			const info = findMobileVideoInfo();
 			if (!info) return;
 			if (!button) {
-				addStyles$1();
+				addStyles$2();
 				button = document.createElement("button");
 				button.type = "button";
-				button.className = `${PREFIX$1}-open`;
+				button.className = `${PREFIX$2}-open`;
 				button.textContent = chat.replay ? "채팅 다시보기" : "실시간 채팅";
 				button.addEventListener("click", () => {
 					if (!closePanel) closePanel = openPanel(chat, button.textContent, close);
 				});
 			}
-			button.classList.toggle(`${PREFIX$1}-dark`, isDarkPage());
+			button.classList.toggle(`${PREFIX$2}-dark`, isDarkPage());
 			if (info.nextElementSibling !== button) info.after(button);
 		};
 		const askForChat = async () => {
@@ -999,13 +1124,335 @@
 			controller.abort();
 			observer.disconnect();
 			reset();
-			removeStyles();
+			removeStyles$1();
 		};
 	}
 	var mobile_chat_default = {
 		id: "mobile-chat",
-		start: start$2,
+		start: start$3,
 		startInChat
+	};
+	var PREFIX$1 = "tubekit-mobile-comment-sort";
+	var POPULAR = "popular";
+	var NEWEST = "newest";
+	var SORTS = [{
+		id: POPULAR,
+		label: "인기순",
+		description: "추천 댓글 표시"
+	}, {
+		id: NEWEST,
+		label: "최신순",
+		description: "스팸 가능성이 있는 댓글을 포함하여 최근 댓글 표시"
+	}];
+	var GAP = 4;
+	var EDGE = 12;
+	function openMenu(button, selected, { onPick, onClose }) {
+		const controller = new AbortController();
+		const root = document.createElement("div");
+		root.className = `${PREFIX$1}-backdrop`;
+		root.classList.toggle(`${PREFIX$1}-dark`, isDarkPage());
+		const menu = document.createElement("div");
+		menu.className = `${PREFIX$1}-menu`;
+		menu.setAttribute("role", "menu");
+		for (const { id, label, description } of SORTS) {
+			const item = document.createElement("button");
+			item.type = "button";
+			item.setAttribute("role", "menuitemradio");
+			item.setAttribute("aria-checked", String(id === selected));
+			const name = document.createElement("span");
+			name.textContent = label;
+			const detail = document.createElement("small");
+			detail.textContent = description;
+			item.append(name, detail);
+			item.addEventListener("click", () => {
+				onClose();
+				onPick(id);
+			});
+			menu.append(item);
+		}
+		root.append(menu);
+		root.addEventListener("click", (event) => {
+			if (event.target === root) onClose();
+		});
+		window.addEventListener("resize", onClose, { signal: controller.signal });
+		document.body.append(root);
+		const { left, bottom } = button.getBoundingClientRect();
+		menu.style.top = `${bottom + GAP}px`;
+		menu.style.left = `${Math.max(EDGE, Math.min(left, window.innerWidth - menu.offsetWidth - EDGE))}px`;
+		button.setAttribute("aria-expanded", "true");
+		return () => {
+			controller.abort();
+			button.setAttribute("aria-expanded", "false");
+			root.remove();
+		};
+	}
+	var SVG = "http://www.w3.org/2000/svg";
+	function sortIcon() {
+		const svg = document.createElementNS(SVG, "svg");
+		svg.setAttribute("viewBox", "0 0 24 24");
+		svg.setAttribute("width", "24");
+		svg.setAttribute("height", "24");
+		svg.setAttribute("aria-hidden", "true");
+		const path = document.createElementNS(SVG, "path");
+		path.setAttribute("d", "M2 5.5h20M2 12h14M2 18.5h8");
+		path.setAttribute("fill", "none");
+		path.setAttribute("stroke", "currentColor");
+		path.setAttribute("stroke-width", "1.5");
+		svg.append(path);
+		return svg;
+	}
+	var STYLE_ID$1 = `${PREFIX$1}-styles`;
+	var LOADING_CLASS = `${PREFIX$1}-loading`;
+	var css$1 = `
+  .${PREFIX$1}-open {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    align-self: center;
+    gap: 8px;
+    height: 40px;
+    margin: -8px 0 -8px 12px;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: 500 14px/20px Roboto, Arial, sans-serif;
+  }
+  .${PREFIX$1}-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    touch-action: none;
+  }
+  .${PREFIX$1}-menu {
+    position: absolute;
+    box-sizing: border-box;
+    max-width: calc(100vw - 24px);
+    padding: 8px 0;
+    border-radius: 12px;
+    background: #fff;
+    color: #0f0f0f;
+    box-shadow: 0 4px 32px rgba(0, 0, 0, 0.1), 0 0 4px rgba(0, 0, 0, 0.15);
+  }
+  .${PREFIX$1}-menu button {
+    display: block;
+    width: 100%;
+    padding: 12px 16px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: 400 14px/20px Roboto, Arial, sans-serif;
+    text-align: left;
+  }
+  .${PREFIX$1}-menu button[aria-checked="true"] { background: rgba(0, 0, 0, 0.1); }
+  .${PREFIX$1}-menu span { display: block; }
+  .${PREFIX$1}-menu small {
+    display: block;
+    color: #606060;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .${PREFIX$1}-dark .${PREFIX$1}-menu {
+    background: #282828;
+    color: #f1f1f1;
+  }
+  .${PREFIX$1}-dark .${PREFIX$1}-menu button[aria-checked="true"] { background: rgba(255, 255, 255, 0.2); }
+  .${PREFIX$1}-dark .${PREFIX$1}-menu small { color: #aaa; }
+  html.${LOADING_CLASS} ${MOBILE_COMMENT_SELECTOR} { opacity: 0.25; }
+`;
+	function addStyles$1() {
+		if (document.getElementById(STYLE_ID$1)) return;
+		const style = document.createElement("style");
+		style.id = STYLE_ID$1;
+		style.textContent = css$1;
+		(document.head || document.documentElement).append(style);
+	}
+	function removeStyles() {
+		document.getElementById(STYLE_ID$1)?.remove();
+	}
+	function showLoading(loading) {
+		document.documentElement.classList.toggle(LOADING_CLASS, loading);
+	}
+	var CHECK_INTERVAL = 100;
+	var GIVE_UP_AFTER = 100;
+	var STOP_WATCHING_AFTER = 600;
+	function createSorter(tokens, request) {
+		let current = request;
+		let shown = POPULAR;
+		let wanted = POPULAR;
+		let requested = null;
+		let previous = null;
+		let loading = false;
+		let timer = 0;
+		const want = (sort) => {
+			wanted = sort;
+			current.token = tokens[sort];
+		};
+		const stopLoading = () => {
+			loading = false;
+			showLoading(false);
+		};
+		const arrived = () => {
+			const answer = mobileCommentsAnswer();
+			return answer !== null && answer !== previous;
+		};
+		const finish = () => {
+			if (!loading) want(requested);
+			shown = requested;
+			requested = null;
+			stopLoading();
+			const comments = findMobileComments();
+			if (comments) comments.scroller.scrollTop = 0;
+			if (wanted !== shown) load();
+		};
+		const giveUp = () => {
+			stopLoading();
+			want(shown);
+		};
+		const watch = (checks) => {
+			timer = setTimeout(() => {
+				if (arrived()) {
+					finish();
+					return;
+				}
+				if (checks === GIVE_UP_AFTER) giveUp();
+				if (checks < STOP_WATCHING_AFTER) watch(checks + 1);
+			}, CHECK_INTERVAL);
+		};
+		function load() {
+			requested = wanted;
+			previous = mobileCommentsAnswer();
+			loading = true;
+			showLoading(true);
+			reloadMobileComments(tokens[wanted]);
+			clearTimeout(timer);
+			watch(1);
+		}
+		const closed = () => {
+			clearTimeout(timer);
+			stopLoading();
+			requested = null;
+			shown = wanted;
+		};
+		return {
+			get selected() {
+				return wanted;
+			},
+			pick(sort) {
+				if (sort === wanted) return;
+				want(sort);
+				if (!loading) load();
+			},
+			use(next) {
+				if (next === current) return;
+				current = next;
+				want(wanted);
+			},
+			closed,
+			stop() {
+				closed();
+				want(POPULAR);
+			}
+		};
+	}
+	function start$2() {
+		if (!isMobileSite()) return () => {};
+		const controller = new AbortController();
+		const { signal } = controller;
+		let videoId = null;
+		let sorter = null;
+		let openPanel = null;
+		let button = null;
+		let closeMenu = null;
+		const dismissMenu = () => {
+			closeMenu?.();
+			closeMenu = null;
+		};
+		const leavePanel = () => {
+			dismissMenu();
+			button?.remove();
+			button = null;
+			openPanel = null;
+			sorter?.closed();
+		};
+		const reset = () => {
+			leavePanel();
+			sorter?.stop();
+			sorter = null;
+		};
+		const followRequest = () => {
+			const request = findMobileCommentsRequest(videoId);
+			if (!request) return;
+			if (sorter) {
+				sorter.use(request);
+				return;
+			}
+			const newest = newestCommentsToken(request.token);
+			if (newest) sorter = createSorter({
+				[POPULAR]: request.token,
+				[NEWEST]: newest
+			}, request);
+		};
+		const createButton = () => {
+			addStyles$1();
+			button = document.createElement("button");
+			button.type = "button";
+			button.className = `${PREFIX$1}-open`;
+			button.setAttribute("aria-haspopup", "menu");
+			button.setAttribute("aria-expanded", "false");
+			button.append(sortIcon(), "정렬 기준");
+			button.addEventListener("click", () => {
+				if (closeMenu) dismissMenu();
+				else closeMenu = openMenu(button, sorter.selected, {
+					onPick: sorter.pick,
+					onClose: dismissMenu
+				});
+			});
+		};
+		const followPanel = () => {
+			const comments = findMobileComments();
+			if (openPanel && comments?.panel !== openPanel) leavePanel();
+			if (!comments || !sorter) return;
+			if (!openPanel) {
+				if (!mobileCommentsLoaded()) return;
+				openPanel = comments.panel;
+				createButton();
+			}
+			if (button.parentNode !== comments.title) comments.title.append(button);
+		};
+		const observer = new MutationObserver(() => check());
+		function check() {
+			const next = isVideoPage() ? urlVideoId() : null;
+			if (next !== videoId) {
+				reset();
+				videoId = next;
+				if (next) observer.observe(document, {
+					childList: true,
+					subtree: true
+				});
+				else observer.disconnect();
+			}
+			if (!videoId) return;
+			followRequest();
+			followPanel();
+		}
+		for (const type of [
+			"state-navigatestart",
+			"state-navigateend",
+			"popstate"
+		]) window.addEventListener(type, check, { signal });
+		window.navigation?.addEventListener("currententrychange", check, { signal });
+		check();
+		return () => {
+			controller.abort();
+			observer.disconnect();
+			reset();
+			removeStyles();
+		};
+	}
+	var mobile_comment_sort_default = {
+		id: "mobile-comment-sort",
+		start: start$2
 	};
 	var SCRIPT_ID = "tubekit";
 	function createBorrowedRegion({ pane, root, find, markerName, fallbackHome, yieldsToYouTubeMoves = false }) {
@@ -2632,7 +3079,8 @@
 			start
 		},
 		background_play_default,
-		mobile_chat_default
+		mobile_chat_default,
+		mobile_comment_sort_default
 	];
 	function inFrame() {
 		try {

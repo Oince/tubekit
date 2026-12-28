@@ -433,6 +433,18 @@ const CHAT_MENU_SELECTOR = 'tp-yt-iron-dropdown';
 const DARK_BELOW = 128;
 const LOGIN_COOKIE = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/;
 
+const MOBILE_WATCH_SELECTOR = 'ytm-watch';
+const MOBILE_COMMENTS_SELECTOR = `.${PANEL_COMMENTS_TARGET_ID}`;
+export const MOBILE_COMMENT_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-thread-renderer`;
+const MOBILE_COMMENTS_HEADER_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comments-header-renderer`;
+const MOBILE_COMMENTS_TITLE_SELECTOR = '.engagement-panel-section-list-title-and-context-wrapper';
+const MOBILE_COMMENTS_SCROLLER_SELECTOR = '.engagement-panel-content-wrapper';
+const COMMENTS_REQUEST_FIELD = 6;
+const COMMENTS_OPTIONS_FIELD = 4;
+const COMMENTS_SORT_FIELD = 6;
+const COMMENTS_PINNED_PREVIEW_FIELD = 37;
+const NEWEST_SORT = 1;
+
 export function findMobileVideoInfo() {
   return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
 }
@@ -520,4 +532,119 @@ export function isChatHeader(node) {
 
 export function reportTimeToChat(time) {
   window.postMessage({ 'yt-player-video-progress': time }, location.origin);
+}
+
+export function findMobileComments() {
+  const panel = document.querySelector(MOBILE_COMMENTS_SELECTOR);
+  const title = panel?.querySelector(MOBILE_COMMENTS_TITLE_SELECTOR);
+  const scroller = panel?.querySelector(MOBILE_COMMENTS_SCROLLER_SELECTOR);
+  return title && scroller ? { panel, title, scroller } : null;
+}
+
+export function mobileCommentsLoaded() {
+  return Boolean(document.querySelector(MOBILE_COMMENTS_HEADER_SELECTOR));
+}
+
+export function mobileCommentsAnswer() {
+  return document.querySelector(MOBILE_COMMENTS_HEADER_SELECTOR)?.data ?? null;
+}
+
+function decodeToken(token) {
+  const text = atob(decodeURIComponent(token).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(text, char => char.charCodeAt(0));
+}
+
+function encodeToken(bytes) {
+  return encodeURIComponent(btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_'));
+}
+
+function readNumber(bytes, start) {
+  let value = 0;
+  for (let at = start, scale = 1; at < bytes.length; at++, scale *= 128) {
+    value += (bytes[at] & 127) * scale;
+    if (bytes[at] < 128) return { value, end: at + 1 };
+  }
+  throw new Error('the token ended inside a number');
+}
+
+function writeNumber(value) {
+  const bytes = [];
+  for (let rest = value; ; rest = Math.floor(rest / 128)) {
+    if (rest < 128) return [...bytes, rest];
+    bytes.push(rest % 128 + 128);
+  }
+}
+
+function readFields(bytes) {
+  const fields = [];
+  for (let at = 0; at < bytes.length;) {
+    const tag = readNumber(bytes, at);
+    const number = Math.floor(tag.value / 8);
+    const kind = tag.value % 8;
+    const first = readNumber(bytes, tag.end);
+    if (kind !== 0 && kind !== 2) throw new Error(`the token has an unknown field kind ${kind}`);
+    const end = kind === 2 ? first.end + first.value : first.end;
+    if (end > bytes.length) throw new Error('the token ended inside a field');
+    fields.push({ number, bytes: [...bytes.slice(at, end)], content: kind === 2 ? bytes.slice(first.end, end) : null });
+    at = end;
+  }
+  return fields;
+}
+
+function rewriteField(bytes, number, rewrite) {
+  let found = false;
+  const result = readFields(bytes).flatMap(field => {
+    if (field.number !== number || !field.content) return field.bytes;
+    found = true;
+    const content = rewrite(field.content);
+    return [...writeNumber(number * 8 + 2), ...writeNumber(content.length), ...content];
+  });
+  if (!found) throw new Error(`the token has no field ${number}`);
+  return result;
+}
+
+function sortByNewest(options) {
+  const fields = readFields(options).filter(field => field.number !== COMMENTS_PINNED_PREVIEW_FIELD);
+  const sort = fields.find(field => field.number === COMMENTS_SORT_FIELD);
+  if (!sort) throw new Error('the token has no sort');
+  sort.bytes = [...writeNumber(COMMENTS_SORT_FIELD * 8), NEWEST_SORT];
+  return fields.flatMap(field => field.bytes);
+}
+
+export function newestCommentsToken(token) {
+  try {
+    return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD,
+      request => rewriteField(request, COMMENTS_OPTIONS_FIELD, sortByNewest)));
+  } catch {
+    return null;
+  }
+}
+
+function tokenNamesVideo(token, videoId) {
+  try {
+    return String.fromCharCode(...decodeToken(token)).includes(videoId);
+  } catch {
+    return false;
+  }
+}
+
+export function findMobileCommentsRequest(videoId) {
+  const panels = document.querySelector(MOBILE_WATCH_SELECTOR)?.data?.engagementPanels;
+  if (!Array.isArray(panels)) return null;
+  const comments = panels.map(panel => panel?.engagementPanelSectionListRenderer)
+    .find(panel => [panel?.targetId, panel?.panelIdentifier].includes(PANEL_COMMENTS_TARGET_ID));
+  const request = comments?.content?.sectionListRenderer?.contents
+    ?.flatMap(section => section?.itemSectionRenderer?.contents ?? [])
+    .map(item => item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand)
+    .find(command => typeof command?.token === 'string');
+  return request && tokenNamesVideo(request.token, videoId) ? request : null;
+}
+
+export function reloadMobileComments(token) {
+  window.dispatchEvent(new CustomEvent('yt-innertube-command', {
+    detail: {
+      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: '/youtubei/v1/next' } },
+      continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_WATCH_NEXT' },
+    },
+  }));
 }
