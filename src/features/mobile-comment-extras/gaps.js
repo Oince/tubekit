@@ -1,7 +1,7 @@
 const LIST = null;
 
 export function createGaps() {
-  const answered = new Set();
+  const handled = new Set();
   const pending = new Set();
   const upcoming = new Map();
   const loaded = new Map();
@@ -13,7 +13,11 @@ export function createGaps() {
     },
     received(token, comments) {
       pending.delete(token);
-      for (const id of comments) answered.add(id);
+      for (const id of comments) handled.add(id);
+    },
+    failed(token) {
+      pending.delete(token);
+      for (const [thread, last] of loaded) if (last === token) loaded.delete(thread);
     },
     follow(cursors) {
       const shown = new Set(cursors.map(cursor => cursor.token));
@@ -32,16 +36,22 @@ export function createGaps() {
       loaded.set(LIST, token);
     },
     take(comments) {
-      const threads = new Set(comments.filter(comment => !answered.has(comment.id)).map(comment => comment.thread));
-      const tokens = [...threads].map(thread => loaded.get(thread)).filter(token => token && !pending.has(token));
-      for (const [thread, token] of loaded) if (tokens.includes(token)) loaded.delete(thread);
+      const tokens = new Set();
+      for (const { id, thread } of comments) {
+        const token = loaded.get(thread);
+        if (!token || pending.has(token) || handled.has(id)) continue;
+        tokens.add(token);
+      }
+      for (const [thread, token] of loaded) if (tokens.has(token)) loaded.delete(thread);
       return tokens;
     },
-    settle() {
-      if (!pending.has(loaded.get(LIST))) loaded.delete(LIST);
+    settle(comments) {
+      if (pending.size) return;
+      loaded.delete(LIST);
+      for (const { id } of comments) handled.add(id);
     },
     clear() {
-      for (const state of [answered, pending, upcoming, loaded, outdated]) state.clear();
+      for (const state of [handled, pending, upcoming, loaded, outdated]) state.clear();
     },
   };
 }

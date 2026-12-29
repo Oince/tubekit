@@ -11,13 +11,15 @@ const LOADED = { timeout: 20_000 };
 const UNITS = [['초', 1], ['분', 60], ['시간', 3600], ['일', 86_400], ['주', 604_800], ['개월', 2_592_000], ['년', 31_536_000]];
 
 function age(text) {
-  const [, count, unit] = /(\d+)\s*(초|분|시간|일|주|개월|년)/.exec(text);
+  if (text.includes('방금')) return 0;
+  const [, count, unit] = /(\d+)\s*(초|분|시간|일|주|개월|년)/.exec(text) ?? [];
+  if (!unit) return NaN;
   return Number(count) * UNITS.find(([name]) => name === unit)[1];
 }
 
 async function newestFirst(page) {
   const ages = (await page.locator(PUBLISHED).allTextContents()).slice(0, 10).map(age);
-  return ages.length > 1 && ages.every((value, index) => index === 0 || value >= ages[index - 1]);
+  return ages.length > 1 && ages.every((value, index) => value >= (ages[index - 1] ?? 0));
 }
 
 async function openComments(page) {
@@ -70,7 +72,7 @@ test.describe('mobile comment extras on iPhone', { tag: TAGS.iphone }, () => {
     await page.locator('ytm-engagement-panel .close-button button').tap();
     await expect(page.locator(PANEL)).toHaveCount(0);
     await openComments(page);
-    expect(await newestFirst(page)).toBe(true);
+    await expect.poll(() => newestFirst(page), LOADED).toBe(true);
     await pick(page, '인기순');
     await expect.poll(() => newestFirst(page), LOADED).toBe(false);
   });

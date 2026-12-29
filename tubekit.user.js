@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.2
+// @version      0.12.3
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -401,6 +401,7 @@
 	var COMMENTS_TIMEOUT = 1e4;
 	var MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
 	var MOBILE_COMMENT_ITEM_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-renderer`;
+	var MOBILE_LINK_CLASS = "ytAttributedStringLink ytAttributedStringLinkCallToActionColor";
 	var MOBILE_COMMENT_TEXT_CLASS = "YtmCommentRendererText";
 	var MOBILE_COMMENT_GIF_NOTICE_CLASS = "YtmCommentRendererUnsupportedText";
 	var MOBILE_COMMENT_DETAILS_CLASS = "YtmCommentRendererDetails";
@@ -596,8 +597,11 @@
 		const request = panels.map((panel) => panel?.engagementPanelSectionListRenderer).find((panel) => [panel?.targetId, panel?.panelIdentifier].includes(PANEL_COMMENTS_TARGET_ID))?.content?.sectionListRenderer?.contents?.flatMap((section) => section?.itemSectionRenderer?.contents ?? []).map((item) => item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand).find((command) => typeof command?.token === "string");
 		return request && tokenNamesVideo(request.token, videoId) ? request : null;
 	}
+	function runMobileCommand(command) {
+		window.dispatchEvent(new CustomEvent("yt-innertube-command", { detail: command }));
+	}
 	function reloadMobileComments(token) {
-		window.dispatchEvent(new CustomEvent("yt-innertube-command", { detail: {
+		runMobileCommand({
 			commandMetadata: { webCommandMetadata: {
 				sendPost: true,
 				apiUrl: NEXT_ADDRESS
@@ -606,7 +610,7 @@
 				token,
 				request: "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"
 			}
-		} }));
+		});
 	}
 	function findMobileCommentItems() {
 		return [...document.querySelectorAll(MOBILE_COMMENT_ITEM_SELECTOR)];
@@ -714,7 +718,8 @@
 		const links = (translated.commandRuns ?? []).map(({ startIndex = 0, length, onTap }) => ({
 			start: startIndex,
 			end: startIndex + length,
-			url: findInside(onTap, "webCommandMetadata")?.url ?? null
+			url: findInside(onTap, "webCommandMetadata")?.url ?? null,
+			command: onTap?.innertubeCommand
 		})).filter((link) => link.url && link.end > link.start).sort((a, b) => a.start - b.start);
 		return {
 			text: translated.content,
@@ -1265,7 +1270,7 @@
 	};
 	var LIST = null;
 	function createGaps() {
-		const answered = new Set();
+		const handled = new Set();
 		const pending = new Set();
 		const upcoming = new Map();
 		const loaded = new Map();
@@ -1276,7 +1281,11 @@
 			},
 			received(token, comments) {
 				pending.delete(token);
-				for (const id of comments) answered.add(id);
+				for (const id of comments) handled.add(id);
+			},
+			failed(token) {
+				pending.delete(token);
+				for (const [thread, last] of loaded) if (last === token) loaded.delete(thread);
 			},
 			follow(cursors) {
 				const shown = new Set(cursors.map((cursor) => cursor.token));
@@ -1295,16 +1304,23 @@
 				loaded.set(LIST, token);
 			},
 			take(comments) {
-				const tokens = [...new Set(comments.filter((comment) => !answered.has(comment.id)).map((comment) => comment.thread))].map((thread) => loaded.get(thread)).filter((token) => token && !pending.has(token));
-				for (const [thread, token] of loaded) if (tokens.includes(token)) loaded.delete(thread);
+				const tokens = new Set();
+				for (const { id, thread } of comments) {
+					const token = loaded.get(thread);
+					if (!token || pending.has(token) || handled.has(id)) continue;
+					tokens.add(token);
+				}
+				for (const [thread, token] of loaded) if (tokens.has(token)) loaded.delete(thread);
 				return tokens;
 			},
-			settle() {
-				if (!pending.has(loaded.get(LIST))) loaded.delete(LIST);
+			settle(comments) {
+				if (pending.size) return;
+				loaded.delete(LIST);
+				for (const { id } of comments) handled.add(id);
 			},
 			clear() {
 				for (const state of [
-					answered,
+					handled,
 					pending,
 					upcoming,
 					loaded,
@@ -1394,33 +1410,29 @@
 	var removeStyles$1 = () => removeStyle(STYLE_ID$2);
 	var LOADING_LABEL = "번역 중...";
 	var ORIGINAL_LABEL = "원본 보기(Google 번역 제공)";
-	function createLink(text, url, original) {
+	function createLink(text, { url, command }) {
 		const link = document.createElement("a");
-		link.className = original?.className ?? "";
+		link.className = MOBILE_LINK_CLASS;
 		link.href = url;
 		link.textContent = text;
+		const inYoutube = command && url.startsWith("/");
+		if (!inYoutube) link.target = "_blank";
 		link.addEventListener("click", (event) => {
 			event.stopPropagation();
-			if (!original?.isConnected) return;
+			if (!inYoutube) return;
 			event.preventDefault();
-			original.click();
+			runMobileCommand(command);
 		});
 		return link;
 	}
-	function findOriginalLink(links, label, url) {
-		const alike = links.filter((link) => link.textContent === label);
-		return alike.find((link) => link.getAttribute("href") === url) ?? alike[0];
-	}
-	function createText({ text, links }, original) {
-		const originalLinks = [...original.querySelectorAll("a")];
+	function createText({ text, links }) {
 		const body = document.createElement("p");
 		body.className = `${MOBILE_COMMENT_TEXT_CLASS} ${PREFIX$2}-translated`;
 		let at = 0;
-		for (const { start, end, url } of links) {
-			if (start < at) continue;
-			const label = text.slice(start, end);
-			body.append(text.slice(at, start), createLink(label, url, findOriginalLink(originalLinks, label, url)));
-			at = end;
+		for (const link of links) {
+			if (link.start < at) continue;
+			body.append(text.slice(at, link.start), createLink(text.slice(link.start, link.end), link));
+			at = link.end;
 		}
 		body.append(text.slice(at));
 		return body;
@@ -1441,7 +1453,7 @@
 			translated = null;
 		};
 		const showTranslated = () => {
-			translated = createText(translation.result, original);
+			translated = createText(translation.result);
 			original.after(translated);
 		};
 		const translate = async () => {
@@ -1575,9 +1587,12 @@
 			gaps.sent(token);
 			const extras = await requestWithRetries(token, signal);
 			if (signal.aborted) return;
-			gaps.received(token, extras?.comments ?? []);
 			follow();
-			if (!extras) return;
+			if (!extras) {
+				gaps.failed(token);
+				return;
+			}
+			gaps.received(token, extras.comments);
 			for (const gif of extras.gifs) gifs.set(gif.id, gif);
 			for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
 		};
@@ -1597,11 +1612,12 @@
 			addStyles$2();
 			requestUpcoming();
 			const items = findMobileCommentItems();
-			const shown = items.map(readMobileComment);
-			attachAll(comments.scroller, items, shown);
-			for (const token of gaps.take(shown.filter(Boolean))) request(token);
+			const read = items.map(readMobileComment);
+			const shown = read.filter(Boolean);
+			attachAll(comments.scroller, items, read);
+			for (const token of gaps.take(shown)) request(token);
 			if (performance.now() < followUntil) frame = requestAnimationFrame(update);
-			else gaps.settle();
+			else gaps.settle(shown);
 		};
 		const follow = () => {
 			followUntil = performance.now() + FOLLOW_FOR;

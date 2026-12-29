@@ -1,38 +1,33 @@
-import { MOBILE_COMMENT_TEXT_CLASS, requestCommentTranslation } from '../../core/youtube.js';
+import { MOBILE_COMMENT_TEXT_CLASS, MOBILE_LINK_CLASS, requestCommentTranslation, runMobileCommand } from '../../core/youtube.js';
 import { PREFIX } from './constants.js';
 
 const LOADING_LABEL = '번역 중...';
 const ORIGINAL_LABEL = '원본 보기(Google 번역 제공)';
 
-function createLink(text, url, original) {
+function createLink(text, { url, command }) {
   const link = document.createElement('a');
-  link.className = original?.className ?? '';
+  link.className = MOBILE_LINK_CLASS;
   link.href = url;
   link.textContent = text;
+  const inYoutube = command && url.startsWith('/');
+  if (!inYoutube) link.target = '_blank';
   link.addEventListener('click', event => {
     event.stopPropagation();
-    if (!original?.isConnected) return;
+    if (!inYoutube) return;
     event.preventDefault();
-    original.click();
+    runMobileCommand(command);
   });
   return link;
 }
 
-function findOriginalLink(links, label, url) {
-  const alike = links.filter(link => link.textContent === label);
-  return alike.find(link => link.getAttribute('href') === url) ?? alike[0];
-}
-
-function createText({ text, links }, original) {
-  const originalLinks = [...original.querySelectorAll('a')];
+function createText({ text, links }) {
   const body = document.createElement('p');
   body.className = `${MOBILE_COMMENT_TEXT_CLASS} ${PREFIX}-translated`;
   let at = 0;
-  for (const { start, end, url } of links) {
-    if (start < at) continue;
-    const label = text.slice(start, end);
-    body.append(text.slice(at, start), createLink(label, url, findOriginalLink(originalLinks, label, url)));
-    at = end;
+  for (const link of links) {
+    if (link.start < at) continue;
+    body.append(text.slice(at, link.start), createLink(text.slice(link.start, link.end), link));
+    at = link.end;
   }
   body.append(text.slice(at));
   return body;
@@ -58,7 +53,7 @@ export function createTranslation(translation, source) {
   };
 
   const showTranslated = () => {
-    translated = createText(translation.result, original);
+    translated = createText(translation.result);
     original.after(translated);
   };
 

@@ -226,31 +226,31 @@ test('translating swaps the text, going back and forth asks only once and never 
   expect(pressed).not.toHaveBeenCalled();
 });
 
-test('a time link in the translation presses the original link', async () => {
-  const { shown: [item] } = await openWith([{ id: 'one', html: 'look <a href="/watch?t=60">1:00</a>' }]);
-  translate = () => translation('1:00 보세요', [{ startIndex: 0, length: 4, onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: { url: '/watch?t=60' } } } } }]);
-  const pressed = vi.fn(event => event.preventDefault());
-  original(item).querySelector('a').addEventListener('click', pressed);
+test('a link in the translation runs the command that came with it, like the desktop site', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', html: '<a href="/hashtag/cat">#cat</a>' }]);
+  const command = { commandMetadata: { webCommandMetadata: { url: '/hashtag/cat' } }, browseEndpoint: { browseId: 'FEhashtag' } };
+  translate = () => translation('#고양이 좋아', [{ startIndex: 0, length: 4, onTap: { innertubeCommand: command } }]);
+  const ran = [];
+  const controller = new AbortController();
+  window.addEventListener('yt-innertube-command', event => ran.push(event.detail), { signal: controller.signal });
   button(item).click();
   await advance(0);
-  expect(translated(item).textContent).toBe('1:00 보세요');
-  translated(item).querySelector('a').click();
-  expect(pressed).toHaveBeenCalledTimes(1);
+  expect(translated(item).textContent).toBe('#고양이 좋아');
+  const link = translated(item).querySelector('a');
+  expect(link.textContent).toBe('#고양이');
+  expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false);
+  controller.abort();
+  expect(ran).toStrictEqual([command]);
 });
 
-test('links that look alike press the original with the same address', async () => {
-  const { shown: [item] } = await openWith([{ id: 'one', html: '<a href="/a">link...</a> <a href="/b">link...</a>' }]);
-  const run = (startIndex, url) => ({ startIndex, length: 7, onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: { url } } } } });
-  translate = () => translation('link... link...', [run(0, '/a'), run(8, '/b')]);
-  const pressed = [];
-  original(item).addEventListener('click', event => {
-    event.preventDefault();
-    pressed.push(event.target.getAttribute('href'));
-  });
+test('a link out of YouTube in the translation opens in a new tab', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one' }]);
+  const url = 'https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com';
+  translate = () => translation('example.com 보세요', [{ startIndex: 0, length: 11, onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: { url } } } } }]);
   button(item).click();
   await advance(0);
-  translated(item).querySelectorAll('a')[1].click();
-  expect(pressed).toStrictEqual(['/b']);
+  const link = translated(item).querySelector('a');
+  expect([link.href, link.target]).toStrictEqual([url, '_blank']);
 });
 
 test.each([
@@ -328,6 +328,30 @@ test('a request that keeps failing is given up after three tries', async () => {
   expect(askedCursors()).toStrictEqual(['first', 'first', 'first']);
 });
 
+test('comments already shown are not asked for again after three failures', async () => {
+  await watchPage();
+  openComments();
+  const first = cursor('first');
+  await advance(100);
+  first.remove();
+  show({ id: 'one' });
+  await advance(20_000);
+  expect(askedCursors()).toStrictEqual(['first', 'first', 'first']);
+});
+
+test('a batch whose early request failed gets another chance when it shows', async () => {
+  await openWith([{ id: 'one' }]);
+  list().querySelector('ytm-continuation-item-renderer').remove();
+  const second = cursor('second');
+  await advance(10_000);
+  expect(askedCursors()).toStrictEqual(['first', 'second', 'second', 'second']);
+  extras.second = answer([{ id: 'two' }]);
+  second.remove();
+  const item = show({ id: 'two' });
+  await advance(200);
+  expect(button(item)).not.toBe(null);
+});
+
 test('a failed request is not sent again once another video opens', async () => {
   await watchPage();
   openComments();
@@ -368,6 +392,36 @@ test('a comment YouTube never gives extras for is asked for only once', async ()
   show({ id: 'unknown' });
   await advance(5000);
   expect(askedCursors()).toStrictEqual(['first', 'second', 'second']);
+});
+
+test('a comment without extras does not make the later batches ask twice', async () => {
+  await openWith([{ id: 'one' }]);
+  let next = list().querySelector('ytm-continuation-item-renderer');
+  show({ id: 'mine' });
+  for (const id of ['two', 'three', 'four']) {
+    extras[id] = answer([{ id }]);
+    next.remove();
+    next = cursor(id);
+    await advance(2000);
+    next.remove();
+    show({ id });
+    await advance(2000);
+  }
+  expect(askedCursors()).toStrictEqual(['first', 'two', 'first', 'three', 'four']);
+});
+
+test('a missing comment that shows before its cursor goes away is still filled in', async () => {
+  await openWith([{ id: 'one' }]);
+  extras.second = answer([]);
+  list().querySelector('ytm-continuation-item-renderer').remove();
+  const second = cursor('second');
+  await advance(100);
+  const late = show({ id: 'late' });
+  await advance(60);
+  extras.second = answer([{ id: 'late' }]);
+  second.remove();
+  await advance(200);
+  expect(button(late)).not.toBe(null);
 });
 
 test('a missing reply is asked for with the cursor of its own replies', async () => {

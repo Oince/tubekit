@@ -99,9 +99,12 @@ export function createAttachments() {
     gaps.sent(token);
     const extras = await requestWithRetries(token, signal);
     if (signal.aborted) return;
-    gaps.received(token, extras?.comments ?? []);
     follow();
-    if (!extras) return;
+    if (!extras) {
+      gaps.failed(token);
+      return;
+    }
+    gaps.received(token, extras.comments);
     for (const gif of extras.gifs) gifs.set(gif.id, gif);
     for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
   };
@@ -123,11 +126,12 @@ export function createAttachments() {
     addStyles();
     requestUpcoming();
     const items = findMobileCommentItems();
-    const shown = items.map(readMobileComment);
-    attachAll(comments.scroller, items, shown);
-    for (const token of gaps.take(shown.filter(Boolean))) request(token);
+    const read = items.map(readMobileComment);
+    const shown = read.filter(Boolean);
+    attachAll(comments.scroller, items, read);
+    for (const token of gaps.take(shown)) request(token);
     if (performance.now() < followUntil) frame = requestAnimationFrame(update);
-    else gaps.settle();
+    else gaps.settle(shown);
   };
 
   const follow = () => {

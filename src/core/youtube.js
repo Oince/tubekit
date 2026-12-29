@@ -454,6 +454,7 @@ const TRANSLATION_REQUEST = '/youtubei/v1/comment/perform_comment_action?prettyP
 const COMMENTS_TIMEOUT = 10_000;
 const MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
 const MOBILE_COMMENT_ITEM_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-renderer`;
+export const MOBILE_LINK_CLASS = 'ytAttributedStringLink ytAttributedStringLinkCallToActionColor';
 export const MOBILE_COMMENT_TEXT_CLASS = 'YtmCommentRendererText';
 export const MOBILE_COMMENT_GIF_NOTICE_CLASS = 'YtmCommentRendererUnsupportedText';
 const MOBILE_COMMENT_DETAILS_CLASS = 'YtmCommentRendererDetails';
@@ -657,13 +658,15 @@ export function findMobileCommentsRequest(videoId) {
   return request && tokenNamesVideo(request.token, videoId) ? request : null;
 }
 
+export function runMobileCommand(command) {
+  window.dispatchEvent(new CustomEvent('yt-innertube-command', { detail: command }));
+}
+
 export function reloadMobileComments(token) {
-  window.dispatchEvent(new CustomEvent('yt-innertube-command', {
-    detail: {
-      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: NEXT_ADDRESS } },
-      continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_WATCH_NEXT' },
-    },
-  }));
+  runMobileCommand({
+    commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: NEXT_ADDRESS } },
+    continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_WATCH_NEXT' },
+  });
 }
 
 export function findMobileCommentItems() {
@@ -774,6 +777,7 @@ export async function requestCommentTranslation(action) {
     start: startIndex,
     end: startIndex + length,
     url: findInside(onTap, 'webCommandMetadata')?.url ?? null,
+    command: onTap?.innertubeCommand,
   })).filter(link => link.url && link.end > link.start).sort((a, b) => a.start - b.start);
   return { text: translated.content, links };
 }
