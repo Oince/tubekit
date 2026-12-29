@@ -1,4 +1,4 @@
-import { findMobileCommentItems, findMobileComments, isInMobileComments, isVideoPage, mobileCommentsAnswer, pressedMobileCommentCursor, readMobileComment, requestCommentExtras, upcomingMobileCommentCursors, urlVideoId } from '../../core/youtube.js';
+import { findMobileCommentItems, findMobileCommentParts, findMobileComments, mobileCommentsAnswer, pressedMobileCommentCursor, readMobileComment, requestCommentExtras, upcomingMobileCommentCursors, videoPageId } from '../../core/youtube.js';
 import { createGif } from './gif.js';
 import { keepReadingPlace } from './reading-place.js';
 import { addStyles, removeStyles } from './styles.js';
@@ -6,15 +6,13 @@ import { createTranslation } from './translation.js';
 
 const FOLLOW_FOR = 1000;
 
-export function startAttachments() {
+export function createAttachments() {
   const gifs = new Map();
   const translations = new Map();
   const attached = new Map();
   const listening = new AbortController();
   let requested = new WeakMap();
   let requests = new AbortController();
-  let videoId = null;
-  let panel = null;
   let answer = null;
   let frame = 0;
   let followUntil = 0;
@@ -39,45 +37,50 @@ export function startAttachments() {
     detachAll();
     gifs.clear();
     translations.clear();
-    panel = null;
     answer = null;
   };
 
-  const attach = (item, comment) => {
+  const attachGif = (parts, gif, notice, beforeMove) => {
+    parts.gif ??= createGif(gif, () => {
+      parts.gif = null;
+      if (gifs.get(gif.id) === gif) gifs.delete(gif.id);
+    });
+    parts.gif.place(notice, beforeMove);
+  };
+
+  const attach = (item, beforeMove) => {
+    const comment = readMobileComment(item);
     const known = attached.get(item);
-    if (known && (known.id !== comment.id || known.source !== comment.source)) detach(item);
-    const gif = comment.gifNotice && gifs.get(comment.gifId);
-    const translation = comment.text && comment.details && translations.get(comment.id);
-    if (!gif && !translation) return;
-    if (!attached.has(item)) attached.set(item, { id: comment.id, source: comment.source, gif: null, translation: null });
-    const parts = attached.get(item);
-    if (gif) {
-      if (parts.gif?.replacedBy(gif)) {
-        parts.gif.remove();
-        parts.gif = null;
-      }
-      parts.gif ??= createGif(gif);
-      parts.gif.place(comment);
+    if (known && (known.id !== comment?.id || known.source !== comment.source)) {
+      beforeMove();
+      detach(item);
     }
-    if (translation) {
+    const gif = gifs.get(comment?.gifId);
+    const translation = translations.get(comment?.id);
+    if (!gif && !translation) return;
+    const { text, gifNotice, details } = findMobileCommentParts(item);
+    const parts = attached.get(item) ?? { id: comment.id, source: comment.source };
+    attached.set(item, parts);
+    if (gif && gifNotice) attachGif(parts, gif, gifNotice, beforeMove);
+    if (translation && text && details) {
       parts.translation ??= createTranslation(translation, comment.source);
-      parts.translation.place(comment);
+      parts.translation.place({ text, details }, beforeMove);
     }
   };
 
-  const attachAll = () => {
-    const latest = mobileCommentsAnswer();
-    if (latest !== answer) {
-      detachAll();
-      answer = latest;
-    }
-    for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
-    if (!gifs.size && !translations.size) return;
-    for (const item of findMobileCommentItems()) {
-      const comment = readMobileComment(item);
-      if (comment) attach(item, comment);
-      else if (attached.has(item)) detach(item);
-    }
+  const attachAll = (scroller) => {
+    if (!attached.size && !gifs.size && !translations.size) return;
+    const items = findMobileCommentItems();
+    keepReadingPlace(scroller, items, beforeMove => {
+      const latest = mobileCommentsAnswer();
+      if (latest !== answer) {
+        if (attached.size) beforeMove();
+        detachAll();
+        answer = latest;
+      }
+      for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
+      for (const item of items) attach(item, beforeMove);
+    });
   };
 
   const request = async (token) => {
@@ -85,9 +88,7 @@ export function startAttachments() {
     const extras = await requestCommentExtras(token, signal).catch(() => null);
     if (!extras || signal.aborted) return;
     for (const gif of extras.gifs) gifs.set(gif.id, gif);
-    for (const { id, label, action } of extras.translations) {
-      translations.set(id, Object.assign(translations.get(id) ?? { result: null }, { label, action }));
-    }
+    for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
     follow();
   };
 
@@ -105,7 +106,7 @@ export function startAttachments() {
     if (!comments) return;
     addStyles();
     requestUpcoming();
-    keepReadingPlace(comments.scroller, findMobileCommentItems, attachAll);
+    attachAll(comments.scroller);
     if (performance.now() < followUntil) frame = requestAnimationFrame(update);
   };
 
@@ -114,29 +115,18 @@ export function startAttachments() {
     frame ||= requestAnimationFrame(update);
   };
 
-  const observer = new MutationObserver(records => {
-    const next = isVideoPage() ? urlVideoId() : null;
-    if (next !== videoId) {
-      reset();
-      videoId = next;
-    }
-    if (!videoId) return;
-    const current = findMobileComments()?.panel ?? null;
-    const changed = current !== panel;
-    panel = current;
-    if (panel && (changed || records.some(record => isInMobileComments(record.target)))) follow();
-  });
-  observer.observe(document, { childList: true, subtree: true });
-
   document.addEventListener('click', event => {
-    const token = videoId && pressedMobileCommentCursor(event);
+    const token = videoPageId() && pressedMobileCommentCursor(event);
     if (token) request(token);
   }, { capture: true, signal: listening.signal });
 
   return {
     request,
+    reset,
+    update({ touched }) {
+      if (touched) follow();
+    },
     stop() {
-      observer.disconnect();
       listening.abort();
       reset();
       removeStyles();

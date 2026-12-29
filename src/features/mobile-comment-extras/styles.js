@@ -1,4 +1,5 @@
 import { MOBILE_COMMENT_GIF_NOTICE_CLASS, MOBILE_COMMENT_TEXT_CLASS } from '../../core/youtube.js';
+import { addStyle, removeStyle } from '../../core/styles.js';
 import { PREFIX } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;
@@ -18,21 +19,12 @@ const css = `
     padding: 6px 16px 6px 0;
     border: 0;
     background: none;
-    color: #606060;
+    color: inherit;
+    opacity: 0.66;
     font: 500 14px/20px Roboto, Arial, sans-serif;
     text-align: left;
   }
-  .${PREFIX}-translate.${PREFIX}-dark { color: #aaa; }
 `;
 
-export function addStyles() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = css;
-  (document.head || document.documentElement).append(style);
-}
-
-export function removeStyles() {
-  document.getElementById(STYLE_ID)?.remove();
-}
+export const addStyles = () => addStyle(STYLE_ID, css);
+export const removeStyles = () => removeStyle(STYLE_ID);

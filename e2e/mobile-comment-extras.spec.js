@@ -1,5 +1,5 @@
 import { TAGS, VIDEOS } from './videos.js';
-import { environmentError, expect, settledWatch, test } from './fixtures.js';
+import { expect, openMobileVideo, test } from './fixtures.js';
 
 const ENTRY = 'comments-entry-point-teaser-view-model, yt-video-metadata-carousel-view-model';
 const PANEL = '.engagement-panel-comments-section';
@@ -35,11 +35,8 @@ async function pick(page, label) {
 const NOTICE = `${PANEL} .YtmCommentRendererUnsupportedText`;
 const GIF = `${PANEL} .tubekit-mobile-comment-extras-gif`;
 
-async function openVideo(page, videoId) {
-  await settledWatch(page, videoId, { origin: 'https://m.youtube.com' });
-  await page.locator(ENTRY).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).catch(() => {
-    throw environmentError(`YouTube left the page around the player of ${videoId} blank`);
-  });
+function openVideo(page, videoId) {
+  return openMobileVideo(page, videoId, page.locator(ENTRY).filter({ visible: true }).first());
 }
 
 test.describe('mobile comment extras on iPhone', { tag: TAGS.iphone }, () => {

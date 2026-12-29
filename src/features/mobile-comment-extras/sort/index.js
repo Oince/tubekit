@@ -1,14 +1,11 @@
-import { findMobileComments, findMobileCommentsRequest, isDarkPage, isVideoPage, mobileCommentsLoaded, newestCommentsToken, urlVideoId } from '../../../core/youtube.js';
+import { findMobileCommentsRequest, isDarkPage, mobileCommentsLoaded, newestCommentsToken } from '../../../core/youtube.js';
 import { NEWEST, POPULAR, PREFIX } from './constants.js';
 import { openMenu } from './menu.js';
 import { sortIcon } from './icon.js';
 import { createSorter } from './sorter.js';
 import { addStyles, removeStyles } from './styles.js';
 
-export function startSort({ onReload }) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let videoId = null;
+export function createSort({ onReload }) {
   let sorter = null;
   let openPanel = null;
   let button = null;
@@ -33,7 +30,7 @@ export function startSort({ onReload }) {
     sorter = null;
   };
 
-  const followRequest = () => {
+  const followRequest = (videoId) => {
     const request = findMobileCommentsRequest(videoId);
     if (!request) return;
     if (sorter) {
@@ -58,8 +55,7 @@ export function startSort({ onReload }) {
     });
   };
 
-  const followPanel = () => {
-    const comments = findMobileComments();
+  const followPanel = (comments) => {
     if (openPanel && comments?.panel !== openPanel) leavePanel();
     if (!comments || !sorter) return;
     if (!openPanel) {
@@ -71,31 +67,15 @@ export function startSort({ onReload }) {
     if (button.parentNode !== comments.title) comments.title.append(button);
   };
 
-  const observer = new MutationObserver(() => check());
-
-  function check() {
-    const next = isVideoPage() ? urlVideoId() : null;
-    if (next !== videoId) {
+  return {
+    reset,
+    update({ videoId, comments }) {
+      followRequest(videoId);
+      followPanel(comments);
+    },
+    stop() {
       reset();
-      videoId = next;
-      if (next) observer.observe(document, { childList: true, subtree: true });
-      else observer.disconnect();
-    }
-    if (!videoId) return;
-    followRequest();
-    followPanel();
-  }
-
-  for (const type of ['state-navigatestart', 'state-navigateend', 'popstate']) {
-    window.addEventListener(type, check, { signal });
-  }
-  window.navigation?.addEventListener('currententrychange', check, { signal });
-  check();
-
-  return () => {
-    controller.abort();
-    observer.disconnect();
-    reset();
-    removeStyles();
+      removeStyles();
+    },
   };
 }

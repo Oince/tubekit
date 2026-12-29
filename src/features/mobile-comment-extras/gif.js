@@ -8,7 +8,7 @@ function sizeOf(ratio) {
   return { width: Math.round(width), height: Math.round(width / ratio) };
 }
 
-export function createGif(gif) {
+export function createGif(gif, onError) {
   const { width, height } = sizeOf(gif.ratio);
   const image = document.createElement('img');
   image.className = `${PREFIX}-gif`;
@@ -18,16 +18,15 @@ export function createGif(gif) {
   image.loading = 'lazy';
   image.decoding = 'async';
   image.addEventListener('error', () => {
-    gif.broken = true;
     image.remove();
+    onError();
   });
   image.src = gif.url;
   return {
-    place({ gifNotice }) {
-      if (!gif.broken && image.previousSibling !== gifNotice) gifNotice.after(image);
-    },
-    replacedBy(next) {
-      return Boolean(gif.broken) && next !== gif;
+    place(gifNotice, beforeMove) {
+      if (image.previousSibling === gifNotice) return;
+      beforeMove();
+      gifNotice.after(image);
     },
     remove() {
       image.remove();

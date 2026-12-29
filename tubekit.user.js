@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.0
+// @version      0.12.1
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -87,6 +87,9 @@
 	}
 	function isVideoPage() {
 		return location.pathname === "/watch" && Boolean(urlVideoId());
+	}
+	function videoPageId() {
+		return isVideoPage() ? urlVideoId() : null;
 	}
 	function isVideoId(value) {
 		return typeof value === "string" && VIDEO_ID_PATTERN.test(value);
@@ -376,7 +379,8 @@
 	var MOBILE_VIDEO_INFO_SELECTOR = "ytm-slim-video-metadata-section-renderer";
 	var MOBILE_BELOW_PLAYER_SELECTOR = ".watch-below-the-player";
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
-	var CHAT_REQUEST = "/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)";
+	var NEXT_ADDRESS = "/youtubei/v1/next";
+	var CHAT_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)`;
 	var CHAT_CLOSE_SELECTOR = "#close-button";
 	var CHAT_MENU_SELECTOR = "tp-yt-iron-dropdown";
 	var DARK_BELOW = 128;
@@ -392,8 +396,7 @@
 	var COMMENTS_SORT_FIELD = 6;
 	var COMMENTS_PINNED_PREVIEW_FIELD = 37;
 	var NEWEST_SORT = 1;
-	var COMMENTS_ADDRESS = "/youtubei/v1/next";
-	var COMMENT_EXTRAS_REQUEST = `${COMMENTS_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
+	var COMMENT_EXTRAS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
 	var TRANSLATION_REQUEST = "/youtubei/v1/comment/perform_comment_action?prettyPrint=false";
 	var TRANSLATION_TIMEOUT = 1e4;
 	var MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
@@ -597,16 +600,13 @@
 		window.dispatchEvent(new CustomEvent("yt-innertube-command", { detail: {
 			commandMetadata: { webCommandMetadata: {
 				sendPost: true,
-				apiUrl: COMMENTS_ADDRESS
+				apiUrl: NEXT_ADDRESS
 			} },
 			continuationCommand: {
 				token,
 				request: "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"
 			}
 		} }));
-	}
-	function keepsReadingPlace() {
-		return typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
 	}
 	function findMobileCommentItems() {
 		return [...document.querySelectorAll(MOBILE_COMMENT_ITEM_SELECTOR)];
@@ -617,14 +617,18 @@
 		return {
 			id,
 			gifId: item.data.imageAttachmentViewModel?.commentImageAttachmentViewModel?.externalImageId ?? null,
-			source: item.data.contentText?.runs?.map((run) => run.text).join("") ?? "",
+			source: item.data.contentText?.runs?.map((run) => run.text).join("") ?? ""
+		};
+	}
+	function findMobileCommentParts(item) {
+		return {
 			text: item.querySelector(`.${MOBILE_COMMENT_TEXT_CLASS}:not(.${MOBILE_COMMENT_GIF_NOTICE_CLASS})`),
 			gifNotice: item.querySelector(`.${MOBILE_COMMENT_GIF_NOTICE_CLASS}`),
 			details: item.querySelector(`.${MOBILE_COMMENT_DETAILS_CLASS}`)
 		};
 	}
 	function isInMobileComments(node) {
-		return Boolean(node && typeof node.closest === "function" && node.closest(MOBILE_COMMENTS_SELECTOR));
+		return Boolean(node.closest?.(MOBILE_COMMENTS_SELECTOR));
 	}
 	function upcomingMobileCommentCursors() {
 		return [...document.querySelectorAll(MOBILE_COMMENTS_CURSOR_SELECTOR)].flatMap((holder) => {
@@ -636,8 +640,7 @@
 		});
 	}
 	function pressedMobileCommentCursor(event) {
-		const target = event.target;
-		const token = (target && typeof target.closest === "function" ? target.closest(MOBILE_COMMENTS_CURSOR_SELECTOR) : null)?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
+		const token = (event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR))?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
 		return typeof token === "string" ? token : null;
 	}
 	function findInside(value, name) {
@@ -1044,6 +1047,16 @@
 			root.remove();
 		};
 	}
+	function addStyle(id, css) {
+		if (document.getElementById(id)) return;
+		const style = document.createElement("style");
+		style.id = id;
+		style.textContent = css;
+		(document.head || document.documentElement).append(style);
+	}
+	function removeStyle(id) {
+		document.getElementById(id)?.remove();
+	}
 	var STYLE_ID$3 = `${PREFIX$3}-styles`;
 	var HANDLE_HEIGHT = 24;
 	var css$3 = `
@@ -1125,16 +1138,8 @@
   }
   .${PREFIX$3}-panel.${PREFIX$3}-ready button { display: none; }
 `;
-	function addStyles$3() {
-		if (document.getElementById(STYLE_ID$3)) return;
-		const style = document.createElement("style");
-		style.id = STYLE_ID$3;
-		style.textContent = css$3;
-		(document.head || document.documentElement).append(style);
-	}
-	function removeStyles$2() {
-		document.getElementById(STYLE_ID$3)?.remove();
-	}
+	var addStyles$3 = () => addStyle(STYLE_ID$3, css$3);
+	var removeStyles$2 = () => removeStyle(STYLE_ID$3);
 	var RETRY_DELAY = 5e3;
 	var MAX_REQUESTS = 3;
 	function start$3() {
@@ -1207,7 +1212,7 @@
 			else observer.disconnect();
 		};
 		function check() {
-			const next = isVideoPage() ? urlVideoId() : null;
+			const next = videoPageId();
 			if (next !== videoId) {
 				reset();
 				videoId = next;
@@ -1254,7 +1259,7 @@
 			height: Math.round(width / ratio)
 		};
 	}
-	function createGif(gif) {
+	function createGif(gif, onError) {
 		const { width, height } = sizeOf(gif.ratio);
 		const image = document.createElement("img");
 		image.className = `${PREFIX$2}-gif`;
@@ -1264,33 +1269,39 @@
 		image.loading = "lazy";
 		image.decoding = "async";
 		image.addEventListener("error", () => {
-			gif.broken = true;
 			image.remove();
+			onError();
 		});
 		image.src = gif.url;
 		return {
-			place({ gifNotice }) {
-				if (!gif.broken && image.previousSibling !== gifNotice) gifNotice.after(image);
-			},
-			replacedBy(next) {
-				return Boolean(gif.broken) && next !== gif;
+			place(gifNotice, beforeMove) {
+				if (image.previousSibling === gifNotice) return;
+				beforeMove();
+				gifNotice.after(image);
 			},
 			remove() {
 				image.remove();
 			}
 		};
 	}
-	function keepReadingPlace(scroller, findItems, change) {
-		if (!scroller.scrollTop || keepsReadingPlace()) {
-			change();
-			return;
-		}
-		const top = scroller.getBoundingClientRect().top;
-		const reading = findItems().find((item) => item.getBoundingClientRect().bottom > top);
-		const before = reading?.getBoundingClientRect().top;
-		change();
+	function browserKeepsPlace() {
+		return typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
+	}
+	function keepReadingPlace(scroller, items, change) {
+		let held = false;
+		let reading = null;
+		let before = 0;
+		const topOf = (item) => item.getBoundingClientRect().top;
+		change(() => {
+			if (held) return;
+			held = true;
+			if (browserKeepsPlace() || !scroller.scrollTop) return;
+			const top = topOf(scroller);
+			reading = items.find((item) => item.getBoundingClientRect().bottom > top);
+			if (reading) before = topOf(reading);
+		});
 		if (!reading) return;
-		const moved = reading.getBoundingClientRect().top - before;
+		const moved = topOf(reading) - before;
 		if (moved) scroller.scrollTop += moved;
 	}
 	var STYLE_ID$2 = `${PREFIX$2}-styles`;
@@ -1309,22 +1320,14 @@
     padding: 6px 16px 6px 0;
     border: 0;
     background: none;
-    color: #606060;
+    color: inherit;
+    opacity: 0.66;
     font: 500 14px/20px Roboto, Arial, sans-serif;
     text-align: left;
   }
-  .${PREFIX$2}-translate.${PREFIX$2}-dark { color: #aaa; }
 `;
-	function addStyles$2() {
-		if (document.getElementById(STYLE_ID$2)) return;
-		const style = document.createElement("style");
-		style.id = STYLE_ID$2;
-		style.textContent = css$2;
-		(document.head || document.documentElement).append(style);
-	}
-	function removeStyles$1() {
-		document.getElementById(STYLE_ID$2)?.remove();
-	}
+	var addStyles$2 = () => addStyle(STYLE_ID$2, css$2);
+	var removeStyles$1 = () => removeStyle(STYLE_ID$2);
 	var LOADING_LABEL = "번역 중...";
 	var ORIGINAL_LABEL = "원본 보기(Google 번역 제공)";
 	function createLink(text, url, original) {
@@ -1366,7 +1369,6 @@
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = `${PREFIX$2}-translate`;
-		button.classList.toggle(`${PREFIX$2}-dark`, isDarkPage());
 		const showLabel = () => {
 			button.textContent = loading ? LOADING_LABEL : translated ? ORIGINAL_LABEL : translation.label;
 		};
@@ -1380,7 +1382,6 @@
 		};
 		const translate = async () => {
 			loading = true;
-			showLabel();
 			const result = await requestCommentTranslation(translation.action).catch(() => null);
 			loading = false;
 			if (result) translation.result = {
@@ -1396,18 +1397,21 @@
 			if (loading) return;
 			if (translated) showOriginal();
 			else if (translation.result?.source === source) showTranslated();
-			else {
-				translate();
-				return;
-			}
+			else translate();
 			showLabel();
 		});
 		showLabel();
 		return {
-			place({ text, details }) {
+			place({ text, details }, beforeMove) {
 				original = text;
-				if (translated && translated.previousSibling !== original) original.after(translated);
-				if (button.nextSibling !== details) details.before(button);
+				if (translated && translated.previousSibling !== original) {
+					beforeMove();
+					original.after(translated);
+				}
+				if (button.nextSibling !== details) {
+					beforeMove();
+					details.before(button);
+				}
 			},
 			remove() {
 				removed = true;
@@ -1417,15 +1421,13 @@
 		};
 	}
 	var FOLLOW_FOR = 1e3;
-	function startAttachments() {
+	function createAttachments() {
 		const gifs = new Map();
 		const translations = new Map();
 		const attached = new Map();
 		const listening = new AbortController();
 		let requested = new WeakMap();
 		let requests = new AbortController();
-		let videoId = null;
-		let panel = null;
 		let answer = null;
 		let frame = 0;
 		let followUntil = 0;
@@ -1447,58 +1449,60 @@
 			detachAll();
 			gifs.clear();
 			translations.clear();
-			panel = null;
 			answer = null;
 		};
-		const attach = (item, comment) => {
-			const known = attached.get(item);
-			if (known && (known.id !== comment.id || known.source !== comment.source)) detach(item);
-			const gif = comment.gifNotice && gifs.get(comment.gifId);
-			const translation = comment.text && comment.details && translations.get(comment.id);
-			if (!gif && !translation) return;
-			if (!attached.has(item)) attached.set(item, {
-				id: comment.id,
-				source: comment.source,
-				gif: null,
-				translation: null
+		const attachGif = (parts, gif, notice, beforeMove) => {
+			parts.gif ??= createGif(gif, () => {
+				parts.gif = null;
+				if (gifs.get(gif.id) === gif) gifs.delete(gif.id);
 			});
-			const parts = attached.get(item);
-			if (gif) {
-				if (parts.gif?.replacedBy(gif)) {
-					parts.gif.remove();
-					parts.gif = null;
-				}
-				parts.gif ??= createGif(gif);
-				parts.gif.place(comment);
+			parts.gif.place(notice, beforeMove);
+		};
+		const attach = (item, beforeMove) => {
+			const comment = readMobileComment(item);
+			const known = attached.get(item);
+			if (known && (known.id !== comment?.id || known.source !== comment.source)) {
+				beforeMove();
+				detach(item);
 			}
-			if (translation) {
+			const gif = gifs.get(comment?.gifId);
+			const translation = translations.get(comment?.id);
+			if (!gif && !translation) return;
+			const { text, gifNotice, details } = findMobileCommentParts(item);
+			const parts = attached.get(item) ?? {
+				id: comment.id,
+				source: comment.source
+			};
+			attached.set(item, parts);
+			if (gif && gifNotice) attachGif(parts, gif, gifNotice, beforeMove);
+			if (translation && text && details) {
 				parts.translation ??= createTranslation(translation, comment.source);
-				parts.translation.place(comment);
+				parts.translation.place({
+					text,
+					details
+				}, beforeMove);
 			}
 		};
-		const attachAll = () => {
-			const latest = mobileCommentsAnswer();
-			if (latest !== answer) {
-				detachAll();
-				answer = latest;
-			}
-			for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
-			if (!gifs.size && !translations.size) return;
-			for (const item of findMobileCommentItems()) {
-				const comment = readMobileComment(item);
-				if (comment) attach(item, comment);
-				else if (attached.has(item)) detach(item);
-			}
+		const attachAll = (scroller) => {
+			if (!attached.size && !gifs.size && !translations.size) return;
+			const items = findMobileCommentItems();
+			keepReadingPlace(scroller, items, (beforeMove) => {
+				const latest = mobileCommentsAnswer();
+				if (latest !== answer) {
+					if (attached.size) beforeMove();
+					detachAll();
+					answer = latest;
+				}
+				for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
+				for (const item of items) attach(item, beforeMove);
+			});
 		};
 		const request = async (token) => {
 			const { signal } = requests;
 			const extras = await requestCommentExtras(token, signal).catch(() => null);
 			if (!extras || signal.aborted) return;
 			for (const gif of extras.gifs) gifs.set(gif.id, gif);
-			for (const { id, label, action } of extras.translations) translations.set(id, Object.assign(translations.get(id) ?? { result: null }, {
-				label,
-				action
-			}));
+			for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
 			follow();
 		};
 		const requestUpcoming = () => {
@@ -1514,31 +1518,15 @@
 			if (!comments) return;
 			addStyles$2();
 			requestUpcoming();
-			keepReadingPlace(comments.scroller, findMobileCommentItems, attachAll);
+			attachAll(comments.scroller);
 			if (performance.now() < followUntil) frame = requestAnimationFrame(update);
 		};
 		const follow = () => {
 			followUntil = performance.now() + FOLLOW_FOR;
 			frame ||= requestAnimationFrame(update);
 		};
-		const observer = new MutationObserver((records) => {
-			const next = isVideoPage() ? urlVideoId() : null;
-			if (next !== videoId) {
-				reset();
-				videoId = next;
-			}
-			if (!videoId) return;
-			const current = findMobileComments()?.panel ?? null;
-			const changed = current !== panel;
-			panel = current;
-			if (panel && (changed || records.some((record) => isInMobileComments(record.target)))) follow();
-		});
-		observer.observe(document, {
-			childList: true,
-			subtree: true
-		});
 		document.addEventListener("click", (event) => {
-			const token = videoId && pressedMobileCommentCursor(event);
+			const token = videoPageId() && pressedMobileCommentCursor(event);
 			if (token) request(token);
 		}, {
 			capture: true,
@@ -1546,8 +1534,11 @@
 		});
 		return {
 			request,
+			reset,
+			update({ touched }) {
+				if (touched) follow();
+			},
 			stop() {
-				observer.disconnect();
 				listening.abort();
 				reset();
 				removeStyles$1();
@@ -1682,16 +1673,8 @@
   .${PREFIX$1}-dark .${PREFIX$1}-menu small { color: #aaa; }
   html.${LOADING_CLASS} ${MOBILE_COMMENT_SELECTOR} { opacity: 0.25; }
 `;
-	function addStyles$1() {
-		if (document.getElementById(STYLE_ID$1)) return;
-		const style = document.createElement("style");
-		style.id = STYLE_ID$1;
-		style.textContent = css$1;
-		(document.head || document.documentElement).append(style);
-	}
-	function removeStyles() {
-		document.getElementById(STYLE_ID$1)?.remove();
-	}
+	var addStyles$1 = () => addStyle(STYLE_ID$1, css$1);
+	var removeStyles = () => removeStyle(STYLE_ID$1);
 	function showLoading(loading) {
 		document.documentElement.classList.toggle(LOADING_CLASS, loading);
 	}
@@ -1778,10 +1761,7 @@
 			}
 		};
 	}
-	function startSort({ onReload }) {
-		const controller = new AbortController();
-		const { signal } = controller;
-		let videoId = null;
+	function createSort({ onReload }) {
 		let sorter = null;
 		let openPanel = null;
 		let button = null;
@@ -1802,7 +1782,7 @@
 			sorter?.stop();
 			sorter = null;
 		};
-		const followRequest = () => {
+		const followRequest = (videoId) => {
 			const request = findMobileCommentsRequest(videoId);
 			if (!request) return;
 			if (sorter) {
@@ -1831,8 +1811,7 @@
 				});
 			});
 		};
-		const followPanel = () => {
-			const comments = findMobileComments();
+		const followPanel = (comments) => {
 			if (openPanel && comments?.panel !== openPanel) leavePanel();
 			if (!comments || !sorter) return;
 			if (!openPanel) {
@@ -1843,44 +1822,73 @@
 			button.classList.toggle(`${PREFIX$1}-dark`, isDarkPage());
 			if (button.parentNode !== comments.title) comments.title.append(button);
 		};
-		const observer = new MutationObserver(() => check());
-		function check() {
-			const next = isVideoPage() ? urlVideoId() : null;
-			if (next !== videoId) {
+		return {
+			reset,
+			update({ videoId, comments }) {
+				followRequest(videoId);
+				followPanel(comments);
+			},
+			stop() {
 				reset();
-				videoId = next;
-				if (next) observer.observe(document, {
-					childList: true,
-					subtree: true
-				});
-				else observer.disconnect();
+				removeStyles();
 			}
+		};
+	}
+	var NAVIGATION_EVENTS = [
+		"state-navigatestart",
+		"state-navigateend",
+		"popstate"
+	];
+	function watchComments(parts) {
+		const controller = new AbortController();
+		const { signal } = controller;
+		let videoId = null;
+		let panel = null;
+		const tell = (act) => {
+			for (const part of parts) try {
+				act(part);
+			} catch (error) {
+				console.error(error);
+			}
+		};
+		const observer = new MutationObserver((records) => check(records));
+		const changeVideo = (next) => {
+			videoId = next;
+			panel = null;
+			tell((part) => part.reset());
+			if (videoId) observer.observe(document, {
+				childList: true,
+				subtree: true
+			});
+			else observer.disconnect();
+		};
+		function check(records = []) {
+			const next = videoPageId();
+			if (next !== videoId) changeVideo(next);
 			if (!videoId) return;
-			followRequest();
-			followPanel();
+			const comments = findMobileComments();
+			const opened = Boolean(comments) && comments.panel !== panel;
+			panel = comments?.panel ?? null;
+			const touched = opened || Boolean(panel) && records.some((record) => isInMobileComments(record.target));
+			tell((part) => part.update({
+				videoId,
+				comments,
+				touched
+			}));
 		}
-		for (const type of [
-			"state-navigatestart",
-			"state-navigateend",
-			"popstate"
-		]) window.addEventListener(type, check, { signal });
-		window.navigation?.addEventListener("currententrychange", check, { signal });
+		for (const type of NAVIGATION_EVENTS) window.addEventListener(type, () => check(), { signal });
+		window.navigation?.addEventListener("currententrychange", () => check(), { signal });
 		check();
 		return () => {
 			controller.abort();
 			observer.disconnect();
-			reset();
-			removeStyles();
+			tell((part) => part.stop());
 		};
 	}
 	function start$2() {
 		if (!isMobileSite()) return () => {};
-		const attachments = startAttachments();
-		const stopSort = startSort({ onReload: attachments.request });
-		return () => {
-			stopSort();
-			attachments.stop();
-		};
+		const attachments = createAttachments();
+		return watchComments([createSort({ onReload: attachments.request }), attachments]);
 	}
 	var mobile_comment_extras_default = {
 		id: "mobile-comment-extras",

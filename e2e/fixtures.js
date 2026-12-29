@@ -247,6 +247,13 @@ export async function settledWatch(page, videoId, options) {
   await clearAds(page);
 }
 
+export async function openMobileVideo(page, videoId, ready, state = 'visible') {
+  await settledWatch(page, videoId, { origin: 'https://m.youtube.com' });
+  await ready.waitFor({ state, timeout: 15_000 }).catch(() => {
+    throw environmentError(`YouTube left the page around the player of ${videoId} blank`);
+  });
+}
+
 export async function clickUntil(locator, done, { timeout = 15_000, settle = 1500 } = {}) {
   const deadline = Date.now() + timeout;
   for (;;) {

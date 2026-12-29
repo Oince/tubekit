@@ -1,4 +1,5 @@
 import { MOBILE_COMMENT_SELECTOR } from '../../../core/youtube.js';
+import { addStyle, removeStyle } from '../../../core/styles.js';
 import { PREFIX } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;
@@ -62,17 +63,8 @@ const css = `
   html.${LOADING_CLASS} ${MOBILE_COMMENT_SELECTOR} { opacity: 0.25; }
 `;
 
-export function addStyles() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = css;
-  (document.head || document.documentElement).append(style);
-}
-
-export function removeStyles() {
-  document.getElementById(STYLE_ID)?.remove();
-}
+export const addStyles = () => addStyle(STYLE_ID, css);
+export const removeStyles = () => removeStyle(STYLE_ID);
 
 export function showLoading(loading) {
   document.documentElement.classList.toggle(LOADING_CLASS, loading);

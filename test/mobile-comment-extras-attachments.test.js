@@ -352,6 +352,58 @@ test('comments attached above keep the reading place', async () => {
   expect(scroller.scrollTop).toBe(332);
 });
 
+test('the reading place is not measured while there is nothing to attach', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  await advance(2000);
+  document.querySelector('.engagement-panel-content-wrapper').scrollTop = 300;
+  item.getBoundingClientRect = vi.fn(() => ({ top: 0, bottom: 100 }));
+  show({ id: 'two' });
+  await advance(2000);
+  expect(item.getBoundingClientRect).not.toHaveBeenCalled();
+});
+
+test('going to another video drops the translations and GIFs at once', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  history.pushState(null, '', `/watch?v=${SECOND}`);
+  window.dispatchEvent(new Event('state-navigateend'));
+  expect(gif(item)).toBe(null);
+  expect(button(item)).toBe(null);
+});
+
+test('away from videos the page is not watched until a video opens again', async () => {
+  await openWith([{ id: 'one' }]);
+  const looked = vi.spyOn(document, 'querySelector');
+  history.pushState(null, '', '/');
+  window.dispatchEvent(new Event('state-navigateend'));
+  looked.mockClear();
+  document.body.append(document.createElement('div'));
+  await advance(100);
+  expect(looked).not.toHaveBeenCalled();
+  history.pushState(null, '', `/watch?v=${SECOND}`);
+  window.dispatchEvent(new Event('state-navigateend'));
+  extras.second = answer([{ id: 'two' }]);
+  openComments();
+  cursor('second');
+  await advance(100);
+  const item = show({ id: 'two' });
+  await advance(100);
+  expect(button(item)).not.toBe(null);
+});
+
+test('a failing sort leaves the translations and GIFs working', async () => {
+  await watchPage();
+  const reported = vi.spyOn(console, 'error').mockImplementation(() => {});
+  Object.defineProperty(document.querySelector('ytm-watch'), 'data', { get() { throw new Error('broken'); } });
+  extras.first = answer([{ id: 'one', image: 'gif' }]);
+  openComments();
+  cursor('first');
+  const item = show({ id: 'one', image: 'gif' });
+  await advance(200);
+  expect(reported).toHaveBeenCalled();
+  expect(button(item)).not.toBe(null);
+  expect(gif(item)).not.toBe(null);
+});
+
 test('stopping gives YouTube comments back', async () => {
   const { stop, shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
   button(item).click();

@@ -1,4 +1,4 @@
-import { isDarkPage, MOBILE_COMMENT_TEXT_CLASS, requestCommentTranslation } from '../../core/youtube.js';
+import { MOBILE_COMMENT_TEXT_CLASS, requestCommentTranslation } from '../../core/youtube.js';
 import { PREFIX } from './constants.js';
 
 const LOADING_LABEL = '번역 중...';
@@ -47,7 +47,6 @@ export function createTranslation(translation, source) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `${PREFIX}-translate`;
-  button.classList.toggle(`${PREFIX}-dark`, isDarkPage());
 
   const showLabel = () => {
     button.textContent = loading ? LOADING_LABEL : translated ? ORIGINAL_LABEL : translation.label;
@@ -65,7 +64,6 @@ export function createTranslation(translation, source) {
 
   const translate = async () => {
     loading = true;
-    showLabel();
     const result = await requestCommentTranslation(translation.action).catch(() => null);
     loading = false;
     if (result) translation.result = { ...result, source };
@@ -79,19 +77,22 @@ export function createTranslation(translation, source) {
     if (loading) return;
     if (translated) showOriginal();
     else if (translation.result?.source === source) showTranslated();
-    else {
-      translate();
-      return;
-    }
+    else translate();
     showLabel();
   });
   showLabel();
 
   return {
-    place({ text, details }) {
+    place({ text, details }, beforeMove) {
       original = text;
-      if (translated && translated.previousSibling !== original) original.after(translated);
-      if (button.nextSibling !== details) details.before(button);
+      if (translated && translated.previousSibling !== original) {
+        beforeMove();
+        original.after(translated);
+      }
+      if (button.nextSibling !== details) {
+        beforeMove();
+        details.before(button);
+      }
     },
     remove() {
       removed = true;

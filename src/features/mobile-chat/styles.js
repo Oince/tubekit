@@ -1,4 +1,5 @@
 import { MOBILE_BELOW_PLAYER_SELECTOR } from '../../core/youtube.js';
+import { addStyle, removeStyle } from '../../core/styles.js';
 import { PREFIX, SETTLE_TIME } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;
@@ -84,14 +85,5 @@ const css = `
   .${PREFIX}-panel.${PREFIX}-ready button { display: none; }
 `;
 
-export function addStyles() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = css;
-  (document.head || document.documentElement).append(style);
-}
-
-export function removeStyles() {
-  document.getElementById(STYLE_ID)?.remove();
-}
+export const addStyles = () => addStyle(STYLE_ID, css);
+export const removeStyles = () => removeStyle(STYLE_ID);

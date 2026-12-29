@@ -1,4 +1,4 @@
-import { canRequestChat, findMobileVideoInfo, isDarkPage, isMobileSite, isVideoPage, requestChat, urlVideoId } from '../../core/youtube.js';
+import { canRequestChat, findMobileVideoInfo, isDarkPage, isMobileSite, requestChat, videoPageId } from '../../core/youtube.js';
 import { startInChat } from './chat-page.js';
 import { PREFIX } from './constants.js';
 import { openPanel } from './panel.js';
@@ -81,7 +81,7 @@ function start() {
   };
 
   function check() {
-    const next = isVideoPage() ? urlVideoId() : null;
+    const next = videoPageId();
     if (next !== videoId) {
       reset();
       videoId = next;

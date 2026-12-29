@@ -75,6 +75,10 @@ export function isVideoPage() {
   return location.pathname === '/watch' && Boolean(urlVideoId());
 }
 
+export function videoPageId() {
+  return isVideoPage() ? urlVideoId() : null;
+}
+
 export function isVideoId(value) {
   return typeof value === 'string' && VIDEO_ID_PATTERN.test(value);
 }
@@ -427,7 +431,8 @@ export const MOBILE_ORIGIN = 'https://m.youtube.com';
 const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
 export const MOBILE_BELOW_PLAYER_SELECTOR = '.watch-below-the-player';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
-const CHAT_REQUEST = '/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)';
+const NEXT_ADDRESS = '/youtubei/v1/next';
+const CHAT_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=contents.twoColumnWatchNextResults.conversationBar.liveChatRenderer(isReplay,continuations)`;
 const CHAT_CLOSE_SELECTOR = '#close-button';
 const CHAT_MENU_SELECTOR = 'tp-yt-iron-dropdown';
 const DARK_BELOW = 128;
@@ -444,8 +449,7 @@ const COMMENTS_OPTIONS_FIELD = 4;
 const COMMENTS_SORT_FIELD = 6;
 const COMMENTS_PINNED_PREVIEW_FIELD = 37;
 const NEWEST_SORT = 1;
-const COMMENTS_ADDRESS = '/youtubei/v1/next';
-const COMMENT_EXTRAS_REQUEST = `${COMMENTS_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
+const COMMENT_EXTRAS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
 const TRANSLATION_REQUEST = '/youtubei/v1/comment/perform_comment_action?prettyPrint=false';
 const TRANSLATION_TIMEOUT = 10_000;
 const MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
@@ -656,14 +660,10 @@ export function findMobileCommentsRequest(videoId) {
 export function reloadMobileComments(token) {
   window.dispatchEvent(new CustomEvent('yt-innertube-command', {
     detail: {
-      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: COMMENTS_ADDRESS } },
+      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: NEXT_ADDRESS } },
       continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_WATCH_NEXT' },
     },
   }));
-}
-
-export function keepsReadingPlace() {
-  return typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
 }
 
 export function findMobileCommentItems() {
@@ -677,6 +677,11 @@ export function readMobileComment(item) {
     id,
     gifId: item.data.imageAttachmentViewModel?.commentImageAttachmentViewModel?.externalImageId ?? null,
     source: item.data.contentText?.runs?.map(run => run.text).join('') ?? '',
+  };
+}
+
+export function findMobileCommentParts(item) {
+  return {
     text: item.querySelector(`.${MOBILE_COMMENT_TEXT_CLASS}:not(.${MOBILE_COMMENT_GIF_NOTICE_CLASS})`),
     gifNotice: item.querySelector(`.${MOBILE_COMMENT_GIF_NOTICE_CLASS}`),
     details: item.querySelector(`.${MOBILE_COMMENT_DETAILS_CLASS}`),
@@ -684,7 +689,7 @@ export function readMobileComment(item) {
 }
 
 export function isInMobileComments(node) {
-  return Boolean(node && typeof node.closest === 'function' && node.closest(MOBILE_COMMENTS_SELECTOR));
+  return Boolean(node.closest?.(MOBILE_COMMENTS_SELECTOR));
 }
 
 export function upcomingMobileCommentCursors() {
@@ -695,8 +700,7 @@ export function upcomingMobileCommentCursors() {
 }
 
 export function pressedMobileCommentCursor(event) {
-  const target = event.target;
-  const holder = target && typeof target.closest === 'function' ? target.closest(MOBILE_COMMENTS_CURSOR_SELECTOR) : null;
+  const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
   const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
   return typeof token === 'string' ? token : null;
 }

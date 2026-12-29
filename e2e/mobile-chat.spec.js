@@ -1,7 +1,6 @@
 import { TAGS, VIDEOS } from './videos.js';
-import { environmentError, expect, settledWatch, startPlayback, test } from './fixtures.js';
+import { environmentError, expect, openMobileVideo, startPlayback, test } from './fixtures.js';
 
-const ORIGIN = 'https://m.youtube.com';
 const OPEN = '.tubekit-mobile-chat-open';
 const PANEL = '.tubekit-mobile-chat-panel';
 const HANDLE = '.tubekit-mobile-chat-handle';
@@ -12,11 +11,8 @@ const LATER = 1800;
 
 const seconds = text => text.trim().split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
 
-async function openVideo(page, videoId) {
-  await settledWatch(page, videoId, { origin: ORIGIN });
-  await page.locator('ytm-slim-video-metadata-section-renderer').first().waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {
-    throw environmentError(`YouTube left the page around the player of ${videoId} blank`);
-  });
+function openVideo(page, videoId) {
+  return openMobileVideo(page, videoId, page.locator('ytm-slim-video-metadata-section-renderer').first(), 'attached');
 }
 
 async function openChat(page, label) {
