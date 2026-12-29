@@ -1,12 +1,11 @@
-import { findMobileComments, findMobileCommentsRequest, isDarkPage, isMobileSite, isVideoPage, mobileCommentsLoaded, newestCommentsToken, urlVideoId } from '../../core/youtube.js';
+import { findMobileComments, findMobileCommentsRequest, isDarkPage, isVideoPage, mobileCommentsLoaded, newestCommentsToken, urlVideoId } from '../../../core/youtube.js';
 import { NEWEST, POPULAR, PREFIX } from './constants.js';
 import { openMenu } from './menu.js';
-import { sortIcon } from './sort-icon.js';
+import { sortIcon } from './icon.js';
 import { createSorter } from './sorter.js';
 import { addStyles, removeStyles } from './styles.js';
 
-function start() {
-  if (!isMobileSite()) return () => {};
+export function startSort({ onReload }) {
   const controller = new AbortController();
   const { signal } = controller;
   let videoId = null;
@@ -42,7 +41,7 @@ function start() {
       return;
     }
     const newest = newestCommentsToken(request.token);
-    if (newest) sorter = createSorter({ [POPULAR]: request.token, [NEWEST]: newest }, request);
+    if (newest) sorter = createSorter({ [POPULAR]: request.token, [NEWEST]: newest }, request, onReload);
   };
 
   const createButton = () => {
@@ -100,5 +99,3 @@ function start() {
     removeStyles();
   };
 }
-
-export default { id: 'mobile-comment-sort', start };

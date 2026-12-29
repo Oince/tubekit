@@ -4,6 +4,7 @@ export const VIDEOS = {
   liveReplay: 'IwYSJ4ne7GM',
   liveNow: '1k5dM9-_DyA',
   shorts: 'TmpONcnogQI',
+  gifComments: '9kWvsMCzyCU',
 };
 
 export const TAGS = {

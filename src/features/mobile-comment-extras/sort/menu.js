@@ -1,4 +1,4 @@
-import { isDarkPage } from '../../core/youtube.js';
+import { isDarkPage } from '../../../core/youtube.js';
 import { PREFIX, SORTS } from './constants.js';
 
 const GAP = 4;

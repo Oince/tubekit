@@ -444,6 +444,15 @@ const COMMENTS_OPTIONS_FIELD = 4;
 const COMMENTS_SORT_FIELD = 6;
 const COMMENTS_PINNED_PREVIEW_FIELD = 37;
 const NEWEST_SORT = 1;
+const COMMENTS_ADDRESS = '/youtubei/v1/next';
+const COMMENT_EXTRAS_REQUEST = `${COMMENTS_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
+const TRANSLATION_REQUEST = '/youtubei/v1/comment/perform_comment_action?prettyPrint=false';
+const TRANSLATION_TIMEOUT = 10_000;
+const MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
+const MOBILE_COMMENT_ITEM_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-renderer`;
+export const MOBILE_COMMENT_TEXT_CLASS = 'YtmCommentRendererText';
+export const MOBILE_COMMENT_GIF_NOTICE_CLASS = 'YtmCommentRendererUnsupportedText';
+const MOBILE_COMMENT_DETAILS_CLASS = 'YtmCommentRendererDetails';
 
 export function findMobileVideoInfo() {
   return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
@@ -487,18 +496,22 @@ export function canRequestChat() {
   return Boolean(window.ytcfg?.get?.('INNERTUBE_CLIENT_VERSION'));
 }
 
-export async function requestChat(videoId, signal) {
-  const response = await fetch(CHAT_REQUEST, {
+async function askDesktop(address, body, { client, signal } = {}) {
+  const response = await fetch(address, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...await loginHeaders() },
     body: JSON.stringify({
-      context: { client: { clientName: 'WEB', clientVersion: window.ytcfg.get('INNERTUBE_CLIENT_VERSION') } },
-      videoId,
+      context: { client: { clientName: 'WEB', clientVersion: window.ytcfg.get('INNERTUBE_CLIENT_VERSION'), ...client } },
+      ...body,
     }),
     signal,
   });
-  if (!response.ok) throw new Error(`chat request failed with ${response.status}`);
-  const data = await response.json();
+  if (!response.ok) throw new Error(`${address.split('?')[0]} failed with ${response.status}`);
+  return response.json();
+}
+
+export async function requestChat(videoId, signal) {
+  const data = await askDesktop(CHAT_REQUEST, { videoId }, { signal });
   const chat = data.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
   if (!chat) return null;
   if (!chat.isReplay) return { replay: false, videoId };
@@ -643,8 +656,106 @@ export function findMobileCommentsRequest(videoId) {
 export function reloadMobileComments(token) {
   window.dispatchEvent(new CustomEvent('yt-innertube-command', {
     detail: {
-      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: '/youtubei/v1/next' } },
+      commandMetadata: { webCommandMetadata: { sendPost: true, apiUrl: COMMENTS_ADDRESS } },
       continuationCommand: { token, request: 'CONTINUATION_REQUEST_TYPE_WATCH_NEXT' },
     },
   }));
+}
+
+export function keepsReadingPlace() {
+  return typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
+}
+
+export function findMobileCommentItems() {
+  return [...document.querySelectorAll(MOBILE_COMMENT_ITEM_SELECTOR)];
+}
+
+export function readMobileComment(item) {
+  const id = item.data?.commentId;
+  if (typeof id !== 'string') return null;
+  return {
+    id,
+    gifId: item.data.imageAttachmentViewModel?.commentImageAttachmentViewModel?.externalImageId ?? null,
+    source: item.data.contentText?.runs?.map(run => run.text).join('') ?? '',
+    text: item.querySelector(`.${MOBILE_COMMENT_TEXT_CLASS}:not(.${MOBILE_COMMENT_GIF_NOTICE_CLASS})`),
+    gifNotice: item.querySelector(`.${MOBILE_COMMENT_GIF_NOTICE_CLASS}`),
+    details: item.querySelector(`.${MOBILE_COMMENT_DETAILS_CLASS}`),
+  };
+}
+
+export function isInMobileComments(node) {
+  return Boolean(node && typeof node.closest === 'function' && node.closest(MOBILE_COMMENTS_SELECTOR));
+}
+
+export function upcomingMobileCommentCursors() {
+  return [...document.querySelectorAll(MOBILE_COMMENTS_CURSOR_SELECTOR)].flatMap(holder => {
+    const token = holder.data?.continuationEndpoint?.continuationCommand?.token;
+    return typeof token === 'string' ? [{ holder, token }] : [];
+  });
+}
+
+export function pressedMobileCommentCursor(event) {
+  const target = event.target;
+  const holder = target && typeof target.closest === 'function' ? target.closest(MOBILE_COMMENTS_CURSOR_SELECTOR) : null;
+  const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
+  return typeof token === 'string' ? token : null;
+}
+
+function findInside(value, name) {
+  if (!value || typeof value !== 'object') return null;
+  if (value[name]) return value[name];
+  for (const child of Object.values(value)) {
+    const found = findInside(child, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+function readGif(attachment) {
+  const view = attachment?.commentImageAttachmentViewModel;
+  const source = view?.image?.sources?.[0];
+  const width = view?.width ?? source?.width;
+  const height = view?.height ?? source?.height;
+  if (!view?.externalImageId || !source?.url || !(width > 0) || !(height > 0)) return null;
+  return {
+    id: view.externalImageId,
+    url: source.url,
+    ratio: width / height,
+    label: view.rendererContext?.accessibilityContext?.label ?? '',
+  };
+}
+
+function readTranslation(comment) {
+  const id = comment?.properties?.commentId;
+  const label = comment?.translateData?.text;
+  const action = findInside(comment?.translateData?.translateComment, 'performCommentActionEndpoint')?.action;
+  return id && typeof label === 'string' && typeof action === 'string' ? { id, label, action } : null;
+}
+
+function commentsClient() {
+  return { hl: window.ytcfg.get('HL'), visitorData: window.ytcfg.get('VISITOR_DATA') };
+}
+
+export async function requestCommentExtras(token, signal) {
+  const data = await askDesktop(COMMENT_EXTRAS_REQUEST, { continuation: token }, { client: commentsClient(), signal });
+  const payloads = (data.frameworkUpdates?.entityBatchUpdate?.mutations ?? []).map(mutation => mutation.payload);
+  return {
+    gifs: payloads.map(payload => readGif(payload?.commentSurfaceEntityPayload?.imageAttachmentViewModel)).filter(Boolean),
+    translations: payloads.map(payload => readTranslation(payload?.commentEntityPayload)).filter(Boolean),
+  };
+}
+
+export async function requestCommentTranslation(action) {
+  const data = await askDesktop(TRANSLATION_REQUEST, { actions: [action] }, {
+    client: commentsClient(),
+    signal: AbortSignal.timeout(TRANSLATION_TIMEOUT),
+  });
+  const translated = findInside(data.frameworkUpdates, 'translatedContent');
+  if (!translated?.content) throw new Error('the translation came back empty');
+  const links = (translated.commandRuns ?? []).map(({ startIndex = 0, length, onTap }) => ({
+    start: startIndex,
+    end: startIndex + length,
+    url: findInside(onTap, 'webCommandMetadata')?.url ?? null,
+  })).filter(link => link.url && link.end > link.start).sort((a, b) => a.start - b.start);
+  return { text: translated.content, links };
 }

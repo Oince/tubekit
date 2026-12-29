@@ -1,4 +1,4 @@
-export const PREFIX = 'tubekit-mobile-comment-sort';
+export const PREFIX = 'tubekit-mobile-comment-extras-sort';
 export const POPULAR = 'popular';
 export const NEWEST = 'newest';
 export const SORTS = [

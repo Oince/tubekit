@@ -1,4 +1,4 @@
-import { MOBILE_COMMENT_SELECTOR } from '../../core/youtube.js';
+import { MOBILE_COMMENT_SELECTOR } from '../../../core/youtube.js';
 import { PREFIX } from './constants.js';
 
 const STYLE_ID = `${PREFIX}-styles`;

@@ -1,4 +1,4 @@
-import { findMobileComments, mobileCommentsAnswer, reloadMobileComments } from '../../core/youtube.js';
+import { findMobileComments, mobileCommentsAnswer, reloadMobileComments } from '../../../core/youtube.js';
 import { POPULAR } from './constants.js';
 import { showLoading } from './styles.js';
 
@@ -6,7 +6,7 @@ const CHECK_INTERVAL = 100;
 const GIVE_UP_AFTER = 100;
 const STOP_WATCHING_AFTER = 600;
 
-export function createSorter(tokens, request) {
+export function createSorter(tokens, request, onReload) {
   let current = request;
   let shown = POPULAR;
   let wanted = POPULAR;
@@ -62,6 +62,7 @@ export function createSorter(tokens, request) {
     loading = true;
     showLoading(true);
     reloadMobileComments(tokens[wanted]);
+    onReload(tokens[wanted]);
     clearTimeout(timer);
     watch(1);
   }

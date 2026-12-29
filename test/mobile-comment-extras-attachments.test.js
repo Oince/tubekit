@@ -1,0 +1,362 @@
+import { expect, test, vi } from 'vitest';
+import { advance, loadPage, startFeature, stubProperty } from './helpers.js';
+
+const KEY = 'tubekit-mobile-comment-extras';
+const FIRST = 'aaaaaaaaaaa';
+const SECOND = 'bbbbbbbbbbb';
+const VISITOR = 'visitor';
+
+const list = () => document.querySelector('.list');
+const items = () => [...document.querySelectorAll('ytm-comment-renderer')];
+const gif = item => item.querySelector(`.${KEY}-gif`);
+const button = item => item.querySelector(`.${KEY}-translate`);
+const translated = item => item.querySelector(`.${KEY}-translated`);
+const original = item => item.querySelector('.YtmCommentRendererText');
+const extrasRequests = () => sent.filter(({ address }) => address.pathname === '/youtubei/v1/next');
+const translationRequests = () => sent.filter(({ address }) => address.pathname === '/youtubei/v1/comment/perform_comment_action');
+const askedCursors = () => extrasRequests().map(({ body }) => body.continuation);
+
+let sent;
+let extras;
+let translate;
+
+function answer(comments) {
+  return { frameworkUpdates: { entityBatchUpdate: { mutations: comments.flatMap(({ id, translatable = true, image, width = 498, height = 278 }) => [
+    { payload: { commentEntityPayload: {
+      properties: { commentId: id },
+      ...translatable && { translateData: { text: '한국어로 번역', translateComment: { innertubeCommand: { performCommentActionEndpoint: { action: `action-${id}` } } } } },
+    } } },
+    ...image ? [{ payload: { commentSurfaceEntityPayload: { imageAttachmentViewModel: { commentImageAttachmentViewModel: {
+      externalImageId: image,
+      width,
+      height,
+      image: { sources: [{ url: `https://i.ytimg.com/${image}.webp` }] },
+      rendererContext: { accessibilityContext: { label: '댓글 이미지 첨부파일' } },
+    } } } } }] : [],
+  ]) } } };
+}
+
+const translation = (content, commandRuns) => ({ frameworkUpdates: { entityBatchUpdate: { mutations: [
+  { payload: { commentEntityPayload: { translatedContent: { content, commandRuns } } } },
+] } } });
+
+function commentData({ id, text = 'hello', image }) {
+  return {
+    commentId: id,
+    contentText: { runs: [{ text }] },
+    ...image && { imageAttachmentViewModel: { commentImageAttachmentViewModel: { externalImageId: image } } },
+  };
+}
+
+function draw(comment) {
+  list().insertAdjacentHTML('beforeend', `<ytm-comment-renderer><button class="content">
+    <p class="YtmCommentRendererText"><span>${comment.html ?? comment.text ?? 'hello'}</span></p>
+    ${comment.image ? '<p class="YtmCommentRendererText YtmCommentRendererUnsupportedText">GIF가 지원되지 않습니다.</p>' : ''}
+    <div class="YtmCommentRendererDetails"></div></button></ytm-comment-renderer>`);
+  return list().lastElementChild;
+}
+
+function show(comment) {
+  const item = draw(comment);
+  item.data = commentData(comment);
+  return item;
+}
+
+function cursor(token, { pressed = false } = {}) {
+  list().insertAdjacentHTML('beforeend', '<ytm-continuation-item-renderer><button>답글 더보기</button></ytm-continuation-item-renderer>');
+  const command = { continuationCommand: { token } };
+  list().lastElementChild.data = pressed ? { button: { buttonRenderer: { command } } } : { continuationEndpoint: command };
+  return list().lastElementChild;
+}
+
+function openComments() {
+  document.querySelector('ytm-watch').innerHTML = `<div class="engagement-panel-comments-section">
+    <div class="engagement-panel-section-list-title-and-context-wrapper"></div>
+    <div class="engagement-panel-content-wrapper"><ytm-comments-header-renderer></ytm-comments-header-renderer><div class="list"></div></div></div>`;
+  document.querySelector('ytm-comments-header-renderer').data = {};
+}
+
+async function watchPage({ url = `https://m.youtube.com/watch?v=${FIRST}` } = {}) {
+  loadPage({ url, body: '<ytm-watch></ytm-watch>' });
+  const config = { INNERTUBE_CLIENT_VERSION: '2.1', HL: 'ko', VISITOR_DATA: VISITOR };
+  stubProperty(window, 'ytcfg', { value: { get: key => config[key] } });
+  sent = [];
+  extras = {};
+  translate = () => translation('안녕');
+  const pageFetch = vi.fn(async (address, options) => {
+    const request = { address: new URL(address, location.href), body: JSON.parse(options.body) };
+    sent.push(request);
+    const data = request.body.actions ? await translate(request.body.actions[0]) : await extras[request.body.continuation];
+    return { ok: Boolean(data), status: data ? 200 : 400, json: async () => data };
+  });
+  stubProperty(globalThis, 'fetch', { value: pageFetch, writable: true });
+  const { stop } = await startFeature('mobile-comment-extras');
+  await advance(0);
+  return { stop, pageFetch };
+}
+
+async function openWith(comments, options) {
+  const page = await watchPage(options);
+  extras.first = answer(comments);
+  openComments();
+  cursor('first');
+  await advance(100);
+  const shown = comments.map(show);
+  await advance(100);
+  return { ...page, shown };
+}
+
+test('nothing is asked until the comments open, and then only YouTube own fetch carries the first cursor', async () => {
+  const { pageFetch } = await watchPage();
+  await advance(3000);
+  expect(sent).toStrictEqual([]);
+  openComments();
+  cursor('first');
+  await advance(100);
+  expect(askedCursors()).toStrictEqual(['first']);
+  expect(extrasRequests()[0].body.context.client).toMatchObject({ clientName: 'WEB', hl: 'ko', visitorData: VISITOR });
+  expect(window.fetch).toBe(pageFetch);
+});
+
+test('the next batch is asked as soon as its cursor shows and only once', async () => {
+  await openWith([{ id: 'one' }]);
+  cursor('second');
+  await advance(100);
+  list().append(document.createElement('div'));
+  await advance(2000);
+  expect(askedCursors()).toStrictEqual(['first', 'second']);
+});
+
+test('replies are asked when their button is pressed, not when it shows', async () => {
+  await openWith([{ id: 'one' }]);
+  const replies = cursor('replies', { pressed: true });
+  await advance(100);
+  expect(askedCursors()).toStrictEqual(['first']);
+  extras.replies = answer([{ id: 'one.reply', image: 'reply-gif' }]);
+  replies.querySelector('button').click();
+  await advance(0);
+  expect(askedCursors()).toStrictEqual(['first', 'replies']);
+  const reply = show({ id: 'one.reply', image: 'reply-gif' });
+  await advance(100);
+  expect(button(reply).textContent).toBe('한국어로 번역');
+  expect(gif(reply)).not.toBe(null);
+});
+
+test('a comment YouTube fills in after drawing it still gets its translation and GIF', async () => {
+  await openWith([]);
+  extras.second = answer([{ id: 'late', image: 'late-gif' }]);
+  cursor('second');
+  await advance(100);
+  const item = draw({ id: 'late', image: 'late-gif' });
+  await advance(80);
+  expect(button(item)).toBe(null);
+  item.data = commentData({ id: 'late', image: 'late-gif' });
+  await advance(40);
+  expect(button(item)).not.toBe(null);
+  expect(gif(item)).not.toBe(null);
+});
+
+test('extras that come after the comments are attached then', async () => {
+  await watchPage();
+  let arrive;
+  extras.first = new Promise(resolve => { arrive = resolve; });
+  openComments();
+  cursor('first');
+  const item = show({ id: 'one' });
+  await advance(3000);
+  expect(button(item)).toBe(null);
+  arrive(answer([{ id: 'one' }]));
+  await advance(40);
+  expect(button(item)).not.toBe(null);
+});
+
+test('only comments YouTube can translate get a button, above the like row', async () => {
+  const { shown: [foreign, korean] } = await openWith([{ id: 'one' }, { id: 'two', translatable: false }]);
+  expect(button(foreign).nextElementSibling.className).toBe('YtmCommentRendererDetails');
+  expect(button(korean)).toBe(null);
+});
+
+test.each([
+  ['wide', 498, 278, 228, 127],
+  ['square', 300, 300, 128, 128],
+  ['tall', 200, 400, 64, 128],
+])('a %s GIF replaces the notice in the desktop size', async (_, width, height, shownWidth, shownHeight) => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif', width, height }]);
+  const image = gif(item);
+  expect(image.previousElementSibling.className).toContain('YtmCommentRendererUnsupportedText');
+  expect([image.width, image.height]).toStrictEqual([shownWidth, shownHeight]);
+  expect(image.getAttribute('src')).toBe('https://i.ytimg.com/gif.webp');
+  expect(image.loading).toBe('lazy');
+});
+
+test('a GIF that fails to load gives the notice back for good', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  gif(item).dispatchEvent(new Event('error'));
+  await advance(2000);
+  expect(gif(item)).toBe(null);
+});
+
+test('a GIF that failed comes back when a new address arrives', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  gif(item).dispatchEvent(new Event('error'));
+  extras.again = answer([{ id: 'one', image: 'gif' }]);
+  cursor('again');
+  await advance(100);
+  expect(gif(item)).not.toBe(null);
+});
+
+test('translating swaps the text, going back and forth asks only once and never reaches the comment', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one' }]);
+  const pressed = vi.fn();
+  item.querySelector('.content').addEventListener('click', pressed);
+  button(item).click();
+  expect(button(item).textContent).toBe('번역 중...');
+  expect(translated(item)).toBe(null);
+  await advance(0);
+  expect(button(item).textContent).toBe('원본 보기(Google 번역 제공)');
+  expect(translated(item).textContent).toBe('안녕');
+  expect(translated(item).previousElementSibling).toBe(original(item));
+  button(item).click();
+  expect(button(item).textContent).toBe('한국어로 번역');
+  expect(translated(item)).toBe(null);
+  button(item).click();
+  expect(translated(item).textContent).toBe('안녕');
+  expect(translationRequests().map(({ body }) => body.actions)).toStrictEqual([['action-one']]);
+  expect(pressed).not.toHaveBeenCalled();
+});
+
+test('a time link in the translation presses the original link', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', html: 'look <a href="/watch?t=60">1:00</a>' }]);
+  translate = () => translation('1:00 보세요', [{ startIndex: 0, length: 4, onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: { url: '/watch?t=60' } } } } }]);
+  const pressed = vi.fn(event => event.preventDefault());
+  original(item).querySelector('a').addEventListener('click', pressed);
+  button(item).click();
+  await advance(0);
+  expect(translated(item).textContent).toBe('1:00 보세요');
+  translated(item).querySelector('a').click();
+  expect(pressed).toHaveBeenCalledTimes(1);
+});
+
+test('links that look alike press the original with the same address', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', html: '<a href="/a">link...</a> <a href="/b">link...</a>' }]);
+  const run = (startIndex, url) => ({ startIndex, length: 7, onTap: { innertubeCommand: { commandMetadata: { webCommandMetadata: { url } } } } });
+  translate = () => translation('link... link...', [run(0, '/a'), run(8, '/b')]);
+  const pressed = [];
+  original(item).addEventListener('click', event => {
+    event.preventDefault();
+    pressed.push(event.target.getAttribute('href'));
+  });
+  button(item).click();
+  await advance(0);
+  translated(item).querySelectorAll('a')[1].click();
+  expect(pressed).toStrictEqual(['/b']);
+});
+
+test.each([
+  ['refused', () => null],
+  ['empty', () => translation('')],
+])('a %s translation keeps the original and can be tried again', async (_, fail) => {
+  const { shown: [item] } = await openWith([{ id: 'one' }]);
+  const works = translate;
+  translate = fail;
+  button(item).click();
+  await advance(0);
+  expect(button(item).textContent).toBe('한국어로 번역');
+  expect(translated(item)).toBe(null);
+  translate = works;
+  button(item).click();
+  await advance(0);
+  expect(translated(item).textContent).toBe('안녕');
+});
+
+test('a comment element reused for another comment drops the old GIF and translation', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  button(item).click();
+  await advance(0);
+  original(item).textContent = 'other';
+  item.data = commentData({ id: 'other', text: 'other' });
+  list().append(document.createElement('div'));
+  await advance(40);
+  expect(gif(item)).toBe(null);
+  expect(button(item)).toBe(null);
+  expect(translated(item)).toBe(null);
+});
+
+test('a newly loaded list starts from the originals and shows a known translation without asking', async () => {
+  const { shown: [item] } = await openWith([{ id: 'one' }]);
+  button(item).click();
+  await advance(0);
+  document.querySelector('ytm-comments-header-renderer').data = {};
+  list().append(document.createElement('div'));
+  await advance(40);
+  expect(translated(item)).toBe(null);
+  button(item).click();
+  expect(translated(item).textContent).toBe('안녕');
+  expect(translationRequests().length).toBe(1);
+});
+
+test('a refused request leaves the comments as YouTube made them', async () => {
+  await watchPage();
+  openComments();
+  cursor('first');
+  const item = show({ id: 'one', image: 'gif' });
+  const before = item.outerHTML;
+  await advance(2000);
+  expect(item.outerHTML).toBe(before);
+});
+
+test('another video forgets the previous one and ignores its late answer', async () => {
+  await watchPage();
+  let arrive;
+  extras.first = new Promise(resolve => { arrive = resolve; });
+  openComments();
+  cursor('first');
+  await advance(40);
+  history.pushState(null, '', `/watch?v=${SECOND}`);
+  openComments();
+  const item = show({ id: 'one' });
+  await advance(40);
+  arrive(answer([{ id: 'one' }]));
+  await advance(2000);
+  expect(button(item)).toBe(null);
+});
+
+test.each([
+  ['the desktop site', `https://www.youtube.com/watch?v=${FIRST}`],
+  ['the shorts screen', `https://m.youtube.com/shorts/${FIRST}`],
+])('%s asks for nothing', async (_, url) => {
+  await watchPage({ url });
+  openComments();
+  cursor('first');
+  await advance(2000);
+  expect(sent).toStrictEqual([]);
+});
+
+test('comments attached above keep the reading place', async () => {
+  await watchPage();
+  let arrive;
+  extras.first = new Promise(resolve => { arrive = resolve; });
+  openComments();
+  cursor('first');
+  show({ id: 'one' });
+  const reading = show({ id: 'two', translatable: false });
+  await advance(2000);
+  const scroller = document.querySelector('.engagement-panel-content-wrapper');
+  scroller.scrollTop = 300;
+  const rect = (top, height) => ({ top, bottom: top + height });
+  scroller.getBoundingClientRect = () => rect(0, 500);
+  items()[0].getBoundingClientRect = () => rect(-200, 100);
+  reading.getBoundingClientRect = () => rect(button(items()[0]) ? 40 : 8, 100);
+  arrive(answer([{ id: 'one' }]));
+  await advance(40);
+  expect(scroller.scrollTop).toBe(332);
+});
+
+test('stopping gives YouTube comments back', async () => {
+  const { stop, shown: [item] } = await openWith([{ id: 'one', image: 'gif' }]);
+  button(item).click();
+  await advance(0);
+  stop();
+  expect(document.querySelector(`[class*="${KEY}"], [id*="${KEY}"]`)).toBe(null);
+  expect(original(item).textContent).toBe('hello');
+});

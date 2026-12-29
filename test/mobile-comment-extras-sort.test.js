@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { advance, loadPage, onCleanup, startFeature } from './helpers.js';
+import { advance, loadPage, onCleanup, startFeature, stubProperty } from './helpers.js';
 
-const KEY = 'tubekit-mobile-comment-sort';
+const KEY = 'tubekit-mobile-comment-extras-sort';
 const TARGET = 'engagement-panel-comments-section';
 const FIRST = 'aaaaaaaaaaa';
 const SECOND = 'bbbbbbbbbbb';
@@ -29,6 +29,7 @@ const isLoading = () => document.documentElement.classList.contains(`${KEY}-load
 
 let request;
 let sent;
+let asked;
 
 function watchData(videoId, value = popular(videoId)) {
   request = { token: value };
@@ -63,9 +64,15 @@ async function watchPage({ url = `https://m.youtube.com/watch?v=${FIRST}`, value
   loadPage({ url, body: '<ytm-watch></ytm-watch>' });
   watchData(FIRST, value);
   sent = [];
+  asked = [];
+  stubProperty(window, 'ytcfg', { value: { get: () => undefined } });
+  stubProperty(globalThis, 'fetch', { value: async (_, { body }) => {
+    asked.push(JSON.parse(body).continuation);
+    return { ok: false, status: 400 };
+  } });
   const listen = event => sent.push(event.detail.continuationCommand.token);
   window.addEventListener('yt-innertube-command', listen);
-  const { stop } = await startFeature('mobile-comment-sort');
+  const { stop } = await startFeature('mobile-comment-extras');
   onCleanup(() => window.removeEventListener('yt-innertube-command', listen));
   await advance(0);
   return stop;
@@ -126,6 +133,8 @@ test('picking the newest sort asks for the newest list without the preview comme
   expect(menu()).toBe(null);
   expect(sent).toStrictEqual([newest(FIRST)]);
   expect(isLoading()).toBe(true);
+  await advance(0);
+  expect(asked).toStrictEqual([newest(FIRST)]);
   await advance(1000);
   expect(isLoading()).toBe(true);
   expect(scroller().scrollTop).toBe(500);
