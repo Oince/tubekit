@@ -120,6 +120,7 @@ test('nothing is asked until the comments open, and then only YouTube own fetch 
 
 test('the next batch is asked as soon as its cursor shows and only once', async () => {
   await openWith([{ id: 'one' }]);
+  extras.second = answer([]);
   cursor('second');
   await advance(100);
   list().append(document.createElement('div'));
@@ -303,6 +304,89 @@ test('a refused request leaves the comments as YouTube made them', async () => {
   const before = item.outerHTML;
   await advance(2000);
   expect(item.outerHTML).toBe(before);
+});
+
+test('a request that fails is sent again and its translation and GIF still come', async () => {
+  await watchPage();
+  openComments();
+  cursor('first');
+  const item = show({ id: 'one', image: 'gif' });
+  await advance(100);
+  expect(askedCursors()).toStrictEqual(['first']);
+  extras.first = answer([{ id: 'one', image: 'gif' }]);
+  await advance(500);
+  expect(askedCursors()).toStrictEqual(['first', 'first']);
+  expect(button(item)).not.toBe(null);
+  expect(gif(item)).not.toBe(null);
+});
+
+test('a request that keeps failing is given up after three tries', async () => {
+  await watchPage();
+  openComments();
+  cursor('first');
+  await advance(20_000);
+  expect(askedCursors()).toStrictEqual(['first', 'first', 'first']);
+});
+
+test('a failed request is not sent again once another video opens', async () => {
+  await watchPage();
+  openComments();
+  cursor('first');
+  await advance(100);
+  history.pushState(null, '', `/watch?v=${SECOND}`);
+  document.querySelector('ytm-watch').replaceChildren();
+  await advance(5000);
+  expect(askedCursors()).toStrictEqual(['first']);
+});
+
+test('a comment that joined the list after the early request is asked for once it shows', async () => {
+  await openWith([{ id: 'one' }]);
+  extras.second = answer([{ id: 'two', image: 'gif-two' }]);
+  const next = cursor('second');
+  await advance(5000);
+  extras.second = answer([{ id: 'two', image: 'gif-two' }, { id: 'late', image: 'gif-late' }]);
+  extras.third = answer([]);
+  next.remove();
+  const [two, late] = [show({ id: 'two', image: 'gif-two' }), show({ id: 'late', image: 'gif-late' })];
+  cursor('third');
+  await advance(100);
+  expect(askedCursors()).toStrictEqual(['first', 'second', 'third', 'second']);
+  for (const item of [two, late]) {
+    expect(button(item)).not.toBe(null);
+    expect(gif(item)).not.toBe(null);
+  }
+});
+
+test('a comment YouTube never gives extras for is asked for only once', async () => {
+  await openWith([{ id: 'one' }]);
+  extras.second = answer([]);
+  const next = cursor('second');
+  await advance(100);
+  next.remove();
+  show({ id: 'unknown' });
+  await advance(100);
+  show({ id: 'unknown' });
+  await advance(5000);
+  expect(askedCursors()).toStrictEqual(['first', 'second', 'second']);
+});
+
+test('a missing reply is asked for with the cursor of its own replies', async () => {
+  await openWith([{ id: 'one' }]);
+  extras.next = answer([]);
+  cursor('next');
+  const thread = document.createElement('ytm-comment-thread-renderer');
+  list().append(thread);
+  thread.append(items()[0]);
+  const more = cursor('replies', { pressed: true });
+  thread.append(more);
+  extras.replies = answer([]);
+  more.querySelector('button').click();
+  await advance(100);
+  extras.replies = answer([{ id: 'one.reply' }]);
+  const reply = show({ id: 'one.reply' });
+  await advance(100);
+  expect(askedCursors()).toStrictEqual(['first', 'replies', 'next', 'replies']);
+  expect(button(reply)).not.toBe(null);
 });
 
 test('another video forgets the previous one and ignores its late answer', async () => {

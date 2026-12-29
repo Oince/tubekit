@@ -6,7 +6,7 @@ import { watchComments } from './watcher.js';
 function start() {
   if (!isMobileSite()) return () => {};
   const attachments = createAttachments();
-  const sort = createSort({ onReload: attachments.request });
+  const sort = createSort({ onReload: attachments.reload });
   return watchComments([sort, attachments]);
 }
 

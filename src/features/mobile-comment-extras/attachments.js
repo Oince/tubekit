@@ -1,15 +1,27 @@
 import { findMobileCommentItems, findMobileCommentParts, findMobileComments, mobileCommentsAnswer, pressedMobileCommentCursor, readMobileComment, requestCommentExtras, upcomingMobileCommentCursors, videoPageId } from '../../core/youtube.js';
+import { createGaps } from './gaps.js';
 import { createGif } from './gif.js';
 import { keepReadingPlace } from './reading-place.js';
 import { addStyles, removeStyles } from './styles.js';
 import { createTranslation } from './translation.js';
 
 const FOLLOW_FOR = 1000;
+const RETRY_DELAYS = [300, 1500];
+
+async function requestWithRetries(token, signal) {
+  for (const delay of [...RETRY_DELAYS, null]) {
+    const extras = await requestCommentExtras(token, signal).catch(() => null);
+    if (extras || signal.aborted || delay === null) return extras;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (signal.aborted) return null;
+  }
+}
 
 export function createAttachments() {
   const gifs = new Map();
   const translations = new Map();
   const attached = new Map();
+  const gaps = createGaps();
   const listening = new AbortController();
   let requested = new WeakMap();
   let requests = new AbortController();
@@ -35,6 +47,7 @@ export function createAttachments() {
     requests = new AbortController();
     requested = new WeakMap();
     detachAll();
+    gaps.clear();
     gifs.clear();
     translations.clear();
     answer = null;
@@ -48,8 +61,7 @@ export function createAttachments() {
     parts.gif.place(notice, beforeMove);
   };
 
-  const attach = (item, beforeMove) => {
-    const comment = readMobileComment(item);
+  const attach = (item, comment, beforeMove) => {
     const known = attached.get(item);
     if (known && (known.id !== comment?.id || known.source !== comment.source)) {
       beforeMove();
@@ -68,9 +80,8 @@ export function createAttachments() {
     }
   };
 
-  const attachAll = (scroller) => {
+  const attachAll = (scroller, items, comments) => {
     if (!attached.size && !gifs.size && !translations.size) return;
-    const items = findMobileCommentItems();
     keepReadingPlace(scroller, items, beforeMove => {
       const latest = mobileCommentsAnswer();
       if (latest !== answer) {
@@ -79,21 +90,26 @@ export function createAttachments() {
         answer = latest;
       }
       for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
-      for (const item of items) attach(item, beforeMove);
+      for (const [index, item] of items.entries()) attach(item, comments[index], beforeMove);
     });
   };
 
   const request = async (token) => {
     const { signal } = requests;
-    const extras = await requestCommentExtras(token, signal).catch(() => null);
-    if (!extras || signal.aborted) return;
+    gaps.sent(token);
+    const extras = await requestWithRetries(token, signal);
+    if (signal.aborted) return;
+    gaps.received(token, extras?.comments ?? []);
+    follow();
+    if (!extras) return;
     for (const gif of extras.gifs) gifs.set(gif.id, gif);
     for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
-    follow();
   };
 
   const requestUpcoming = () => {
-    for (const { holder, token } of upcomingMobileCommentCursors()) {
+    const cursors = upcomingMobileCommentCursors();
+    gaps.follow(cursors);
+    for (const { holder, token } of cursors) {
       if (requested.get(holder) === token) continue;
       requested.set(holder, token);
       request(token);
@@ -106,8 +122,12 @@ export function createAttachments() {
     if (!comments) return;
     addStyles();
     requestUpcoming();
-    attachAll(comments.scroller);
+    const items = findMobileCommentItems();
+    const shown = items.map(readMobileComment);
+    attachAll(comments.scroller, items, shown);
+    for (const token of gaps.take(shown.filter(Boolean))) request(token);
     if (performance.now() < followUntil) frame = requestAnimationFrame(update);
+    else gaps.settle();
   };
 
   const follow = () => {
@@ -116,12 +136,17 @@ export function createAttachments() {
   };
 
   document.addEventListener('click', event => {
-    const token = videoPageId() && pressedMobileCommentCursor(event);
-    if (token) request(token);
+    const cursor = videoPageId() && pressedMobileCommentCursor(event);
+    if (!cursor) return;
+    gaps.loading(cursor.token, cursor.thread);
+    request(cursor.token);
   }, { capture: true, signal: listening.signal });
 
   return {
-    request,
+    reload(token) {
+      gaps.reloading(token);
+      request(token);
+    },
     reset,
     update({ touched }) {
       if (touched) follow();

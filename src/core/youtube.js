@@ -451,7 +451,7 @@ const COMMENTS_PINNED_PREVIEW_FIELD = 37;
 const NEWEST_SORT = 1;
 const COMMENT_EXTRAS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
 const TRANSLATION_REQUEST = '/youtubei/v1/comment/perform_comment_action?prettyPrint=false';
-const TRANSLATION_TIMEOUT = 10_000;
+const COMMENTS_TIMEOUT = 10_000;
 const MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
 const MOBILE_COMMENT_ITEM_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-renderer`;
 export const MOBILE_COMMENT_TEXT_CLASS = 'YtmCommentRendererText';
@@ -670,11 +670,21 @@ export function findMobileCommentItems() {
   return [...document.querySelectorAll(MOBILE_COMMENT_ITEM_SELECTOR)];
 }
 
+function threadOf(commentId) {
+  return commentId.split('.')[0];
+}
+
+function threadOfCursor(holder) {
+  const id = holder.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR)?.data?.commentId;
+  return typeof id === 'string' ? threadOf(id) : null;
+}
+
 export function readMobileComment(item) {
   const id = item.data?.commentId;
   if (typeof id !== 'string') return null;
   return {
     id,
+    thread: id.includes('.') ? threadOf(id) : null,
     gifId: item.data.imageAttachmentViewModel?.commentImageAttachmentViewModel?.externalImageId ?? null,
     source: item.data.contentText?.runs?.map(run => run.text).join('') ?? '',
   };
@@ -695,14 +705,14 @@ export function isInMobileComments(node) {
 export function upcomingMobileCommentCursors() {
   return [...document.querySelectorAll(MOBILE_COMMENTS_CURSOR_SELECTOR)].flatMap(holder => {
     const token = holder.data?.continuationEndpoint?.continuationCommand?.token;
-    return typeof token === 'string' ? [{ holder, token }] : [];
+    return typeof token === 'string' ? [{ holder, token, thread: threadOfCursor(holder) }] : [];
   });
 }
 
 export function pressedMobileCommentCursor(event) {
   const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
   const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
-  return typeof token === 'string' ? token : null;
+  return typeof token === 'string' ? { token, thread: threadOfCursor(holder) } : null;
 }
 
 function findInside(value, name) {
@@ -741,9 +751,13 @@ function commentsClient() {
 }
 
 export async function requestCommentExtras(token, signal) {
-  const data = await askDesktop(COMMENT_EXTRAS_REQUEST, { continuation: token }, { client: commentsClient(), signal });
+  const data = await askDesktop(COMMENT_EXTRAS_REQUEST, { continuation: token }, {
+    client: commentsClient(),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(COMMENTS_TIMEOUT)]),
+  });
   const payloads = (data.frameworkUpdates?.entityBatchUpdate?.mutations ?? []).map(mutation => mutation.payload);
   return {
+    comments: payloads.map(payload => payload?.commentEntityPayload?.properties?.commentId).filter(Boolean),
     gifs: payloads.map(payload => readGif(payload?.commentSurfaceEntityPayload?.imageAttachmentViewModel)).filter(Boolean),
     translations: payloads.map(payload => readTranslation(payload?.commentEntityPayload)).filter(Boolean),
   };
@@ -752,7 +766,7 @@ export async function requestCommentExtras(token, signal) {
 export async function requestCommentTranslation(action) {
   const data = await askDesktop(TRANSLATION_REQUEST, { actions: [action] }, {
     client: commentsClient(),
-    signal: AbortSignal.timeout(TRANSLATION_TIMEOUT),
+    signal: AbortSignal.timeout(COMMENTS_TIMEOUT),
   });
   const translated = findInside(data.frameworkUpdates, 'translatedContent');
   if (!translated?.content) throw new Error('the translation came back empty');

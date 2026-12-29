@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.1
+// @version      0.12.2
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -398,7 +398,7 @@
 	var NEWEST_SORT = 1;
 	var COMMENT_EXTRAS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=frameworkUpdates.entityBatchUpdate.mutations.payload(commentEntityPayload(properties.commentId,translateData),commentSurfaceEntityPayload.imageAttachmentViewModel)`;
 	var TRANSLATION_REQUEST = "/youtubei/v1/comment/perform_comment_action?prettyPrint=false";
-	var TRANSLATION_TIMEOUT = 1e4;
+	var COMMENTS_TIMEOUT = 1e4;
 	var MOBILE_COMMENTS_CURSOR_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-continuation-item-renderer`;
 	var MOBILE_COMMENT_ITEM_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-renderer`;
 	var MOBILE_COMMENT_TEXT_CLASS = "YtmCommentRendererText";
@@ -611,11 +611,19 @@
 	function findMobileCommentItems() {
 		return [...document.querySelectorAll(MOBILE_COMMENT_ITEM_SELECTOR)];
 	}
+	function threadOf(commentId) {
+		return commentId.split(".")[0];
+	}
+	function threadOfCursor(holder) {
+		const id = holder.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR)?.data?.commentId;
+		return typeof id === "string" ? threadOf(id) : null;
+	}
 	function readMobileComment(item) {
 		const id = item.data?.commentId;
 		if (typeof id !== "string") return null;
 		return {
 			id,
+			thread: id.includes(".") ? threadOf(id) : null,
 			gifId: item.data.imageAttachmentViewModel?.commentImageAttachmentViewModel?.externalImageId ?? null,
 			source: item.data.contentText?.runs?.map((run) => run.text).join("") ?? ""
 		};
@@ -635,13 +643,18 @@
 			const token = holder.data?.continuationEndpoint?.continuationCommand?.token;
 			return typeof token === "string" ? [{
 				holder,
-				token
+				token,
+				thread: threadOfCursor(holder)
 			}] : [];
 		});
 	}
 	function pressedMobileCommentCursor(event) {
-		const token = (event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR))?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
-		return typeof token === "string" ? token : null;
+		const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
+		const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
+		return typeof token === "string" ? {
+			token,
+			thread: threadOfCursor(holder)
+		} : null;
 	}
 	function findInside(value, name) {
 		if (!value || typeof value !== "object") return null;
@@ -684,9 +697,10 @@
 	async function requestCommentExtras(token, signal) {
 		const payloads = ((await askDesktop(COMMENT_EXTRAS_REQUEST, { continuation: token }, {
 			client: commentsClient(),
-			signal
+			signal: AbortSignal.any([signal, AbortSignal.timeout(COMMENTS_TIMEOUT)])
 		})).frameworkUpdates?.entityBatchUpdate?.mutations ?? []).map((mutation) => mutation.payload);
 		return {
+			comments: payloads.map((payload) => payload?.commentEntityPayload?.properties?.commentId).filter(Boolean),
 			gifs: payloads.map((payload) => readGif(payload?.commentSurfaceEntityPayload?.imageAttachmentViewModel)).filter(Boolean),
 			translations: payloads.map((payload) => readTranslation(payload?.commentEntityPayload)).filter(Boolean)
 		};
@@ -694,7 +708,7 @@
 	async function requestCommentTranslation(action) {
 		const translated = findInside((await askDesktop(TRANSLATION_REQUEST, { actions: [action] }, {
 			client: commentsClient(),
-			signal: AbortSignal.timeout(TRANSLATION_TIMEOUT)
+			signal: AbortSignal.timeout(COMMENTS_TIMEOUT)
 		})).frameworkUpdates, "translatedContent");
 		if (!translated?.content) throw new Error("the translation came back empty");
 		const links = (translated.commandRuns ?? []).map(({ startIndex = 0, length, onTap }) => ({
@@ -1249,6 +1263,56 @@
 		start: start$3,
 		startInChat
 	};
+	var LIST = null;
+	function createGaps() {
+		const answered = new Set();
+		const pending = new Set();
+		const upcoming = new Map();
+		const loaded = new Map();
+		const outdated = new Set();
+		return {
+			sent(token) {
+				pending.add(token);
+			},
+			received(token, comments) {
+				pending.delete(token);
+				for (const id of comments) answered.add(id);
+			},
+			follow(cursors) {
+				const shown = new Set(cursors.map((cursor) => cursor.token));
+				for (const [token, thread] of upcoming) {
+					if (shown.has(token)) continue;
+					upcoming.delete(token);
+					if (!outdated.delete(token)) loaded.set(thread, token);
+				}
+				for (const { token, thread } of cursors) upcoming.set(token, thread);
+			},
+			loading(token, thread) {
+				loaded.set(thread, token);
+			},
+			reloading(token) {
+				for (const [old, thread] of upcoming) if (thread === LIST) outdated.add(old);
+				loaded.set(LIST, token);
+			},
+			take(comments) {
+				const tokens = [...new Set(comments.filter((comment) => !answered.has(comment.id)).map((comment) => comment.thread))].map((thread) => loaded.get(thread)).filter((token) => token && !pending.has(token));
+				for (const [thread, token] of loaded) if (tokens.includes(token)) loaded.delete(thread);
+				return tokens;
+			},
+			settle() {
+				if (!pending.has(loaded.get(LIST))) loaded.delete(LIST);
+			},
+			clear() {
+				for (const state of [
+					answered,
+					pending,
+					upcoming,
+					loaded,
+					outdated
+				]) state.clear();
+			}
+		};
+	}
 	var PREFIX$2 = "tubekit-mobile-comment-extras";
 	var HEIGHT = 128;
 	var MAX_WIDTH = 228;
@@ -1421,10 +1485,20 @@
 		};
 	}
 	var FOLLOW_FOR = 1e3;
+	var RETRY_DELAYS = [300, 1500];
+	async function requestWithRetries(token, signal) {
+		for (const delay of [...RETRY_DELAYS, null]) {
+			const extras = await requestCommentExtras(token, signal).catch(() => null);
+			if (extras || signal.aborted || delay === null) return extras;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			if (signal.aborted) return null;
+		}
+	}
 	function createAttachments() {
 		const gifs = new Map();
 		const translations = new Map();
 		const attached = new Map();
+		const gaps = createGaps();
 		const listening = new AbortController();
 		let requested = new WeakMap();
 		let requests = new AbortController();
@@ -1447,6 +1521,7 @@
 			requests = new AbortController();
 			requested = new WeakMap();
 			detachAll();
+			gaps.clear();
 			gifs.clear();
 			translations.clear();
 			answer = null;
@@ -1458,8 +1533,7 @@
 			});
 			parts.gif.place(notice, beforeMove);
 		};
-		const attach = (item, beforeMove) => {
-			const comment = readMobileComment(item);
+		const attach = (item, comment, beforeMove) => {
 			const known = attached.get(item);
 			if (known && (known.id !== comment?.id || known.source !== comment.source)) {
 				beforeMove();
@@ -1483,9 +1557,8 @@
 				}, beforeMove);
 			}
 		};
-		const attachAll = (scroller) => {
+		const attachAll = (scroller, items, comments) => {
 			if (!attached.size && !gifs.size && !translations.size) return;
-			const items = findMobileCommentItems();
 			keepReadingPlace(scroller, items, (beforeMove) => {
 				const latest = mobileCommentsAnswer();
 				if (latest !== answer) {
@@ -1494,19 +1567,24 @@
 					answer = latest;
 				}
 				for (const item of [...attached.keys()]) if (!item.isConnected) detach(item);
-				for (const item of items) attach(item, beforeMove);
+				for (const [index, item] of items.entries()) attach(item, comments[index], beforeMove);
 			});
 		};
 		const request = async (token) => {
 			const { signal } = requests;
-			const extras = await requestCommentExtras(token, signal).catch(() => null);
-			if (!extras || signal.aborted) return;
+			gaps.sent(token);
+			const extras = await requestWithRetries(token, signal);
+			if (signal.aborted) return;
+			gaps.received(token, extras?.comments ?? []);
+			follow();
+			if (!extras) return;
 			for (const gif of extras.gifs) gifs.set(gif.id, gif);
 			for (const next of extras.translations) translations.set(next.id, Object.assign(translations.get(next.id) ?? {}, next));
-			follow();
 		};
 		const requestUpcoming = () => {
-			for (const { holder, token } of upcomingMobileCommentCursors()) {
+			const cursors = upcomingMobileCommentCursors();
+			gaps.follow(cursors);
+			for (const { holder, token } of cursors) {
 				if (requested.get(holder) === token) continue;
 				requested.set(holder, token);
 				request(token);
@@ -1518,22 +1596,31 @@
 			if (!comments) return;
 			addStyles$2();
 			requestUpcoming();
-			attachAll(comments.scroller);
+			const items = findMobileCommentItems();
+			const shown = items.map(readMobileComment);
+			attachAll(comments.scroller, items, shown);
+			for (const token of gaps.take(shown.filter(Boolean))) request(token);
 			if (performance.now() < followUntil) frame = requestAnimationFrame(update);
+			else gaps.settle();
 		};
 		const follow = () => {
 			followUntil = performance.now() + FOLLOW_FOR;
 			frame ||= requestAnimationFrame(update);
 		};
 		document.addEventListener("click", (event) => {
-			const token = videoPageId() && pressedMobileCommentCursor(event);
-			if (token) request(token);
+			const cursor = videoPageId() && pressedMobileCommentCursor(event);
+			if (!cursor) return;
+			gaps.loading(cursor.token, cursor.thread);
+			request(cursor.token);
 		}, {
 			capture: true,
 			signal: listening.signal
 		});
 		return {
-			request,
+			reload(token) {
+				gaps.reloading(token);
+				request(token);
+			},
 			reset,
 			update({ touched }) {
 				if (touched) follow();
@@ -1888,7 +1975,7 @@
 	function start$2() {
 		if (!isMobileSite()) return () => {};
 		const attachments = createAttachments();
-		return watchComments([createSort({ onReload: attachments.request }), attachments]);
+		return watchComments([createSort({ onReload: attachments.reload }), attachments]);
 	}
 	var mobile_comment_extras_default = {
 		id: "mobile-comment-extras",
