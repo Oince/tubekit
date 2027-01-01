@@ -7,11 +7,16 @@ const css = `
   .${PREFIX}-list { display: flex !important; flex-direction: column; }
   .${PREFIX}-list > * { flex: none; position: relative; }
   .${PREFIX}-list > .${PREFIX}-hidden { display: none !important; }
-  .${PREFIX}-line {
+  .${PREFIX}-lines {
+    position: absolute;
+    inset: 0;
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .${PREFIX}-lines > span {
     position: absolute;
     box-sizing: border-box;
-    border: 0 solid rgba(128, 128, 128, 0.4);
-    pointer-events: none;
+    border: 0 solid rgb(128, 128, 128);
   }
   .${PREFIX}-more > button {
     display: block;

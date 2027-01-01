@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.5
+// @version      0.12.6
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -1859,7 +1859,7 @@
 		visit(null, 0, []);
 		return spots;
 	}
-	var LINE_CLASS = `${PREFIX$2}-line`;
+	var LINES_CLASS = `${PREFIX$2}-lines`;
 	var ICON_SIZE = 26;
 	var ICON_CENTER = ICON_SIZE / 2;
 	var COMMENT_LINE = -26;
@@ -1870,19 +1870,20 @@
 		return icon?.height ? icon.top - node.getBoundingClientRect().top : 5;
 	}
 	function eraseLines(node) {
-		for (const line of node.querySelectorAll(`:scope > .${LINE_CLASS}`)) line.remove();
+		node.querySelector(`:scope > .${LINES_CLASS}`)?.remove();
 	}
-	function drawLine(node, style) {
+	function drawLine(group, style) {
 		const line = document.createElement("span");
-		line.className = LINE_CLASS;
 		Object.assign(line.style, style);
-		node.append(line);
+		group.append(line);
 	}
 	function drawLines(spots) {
 		const tops = spots.map(({ node }) => iconTop(node));
 		for (const [index, { node, depth, last, lines }] of spots.entries()) {
 			eraseLines(node);
-			const down = (left, top = 0) => drawLine(node, {
+			const group = document.createElement("span");
+			group.className = LINES_CLASS;
+			const down = (left, top = 0) => drawLine(group, {
 				left: `${left}px`,
 				top: `${top}px`,
 				bottom: "0px",
@@ -1890,7 +1891,7 @@
 			});
 			for (const [level, goesOn] of lines.entries()) if (goesOn) down(column(level, depth));
 			const left = column(depth, depth);
-			drawLine(node, {
+			drawLine(group, {
 				left: `${left}px`,
 				top: "0px",
 				width: `${-left - GAP$1}px`,
@@ -1901,6 +1902,7 @@
 			});
 			if (!last) down(left);
 			if (spots[index + 1]?.depth > depth) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP$1);
+			node.append(group);
 		}
 	}
 	var LIST_CLASS = `${PREFIX$2}-list`;
@@ -2162,11 +2164,16 @@
   .${PREFIX$2}-list { display: flex !important; flex-direction: column; }
   .${PREFIX$2}-list > * { flex: none; position: relative; }
   .${PREFIX$2}-list > .${PREFIX$2}-hidden { display: none !important; }
-  .${PREFIX$2}-line {
+  .${PREFIX$2}-lines {
+    position: absolute;
+    inset: 0;
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .${PREFIX$2}-lines > span {
     position: absolute;
     box-sizing: border-box;
-    border: 0 solid rgba(128, 128, 128, 0.4);
-    pointer-events: none;
+    border: 0 solid rgb(128, 128, 128);
   }
   .${PREFIX$2}-more > button {
     display: block;

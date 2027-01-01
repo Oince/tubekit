@@ -1,7 +1,7 @@
 import { findMobileCommentIcon } from '../../../core/youtube.js';
 import { PREFIX, STEP } from './constants.js';
 
-const LINE_CLASS = `${PREFIX}-line`;
+const LINES_CLASS = `${PREFIX}-lines`;
 const ICON_SIZE = 26;
 const ICON_CENTER = ICON_SIZE / 2;
 const COMMENT_LINE = -26;
@@ -16,24 +16,25 @@ function iconTop(node) {
 }
 
 export function eraseLines(node) {
-  for (const line of node.querySelectorAll(`:scope > .${LINE_CLASS}`)) line.remove();
+  node.querySelector(`:scope > .${LINES_CLASS}`)?.remove();
 }
 
-function drawLine(node, style) {
+function drawLine(group, style) {
   const line = document.createElement('span');
-  line.className = LINE_CLASS;
   Object.assign(line.style, style);
-  node.append(line);
+  group.append(line);
 }
 
 export function drawLines(spots) {
   const tops = spots.map(({ node }) => iconTop(node));
   for (const [index, { node, depth, last, lines }] of spots.entries()) {
     eraseLines(node);
-    const down = (left, top = 0) => drawLine(node, { left: `${left}px`, top: `${top}px`, bottom: '0px', borderLeftWidth: '1.5px' });
+    const group = document.createElement('span');
+    group.className = LINES_CLASS;
+    const down = (left, top = 0) => drawLine(group, { left: `${left}px`, top: `${top}px`, bottom: '0px', borderLeftWidth: '1.5px' });
     for (const [level, goesOn] of lines.entries()) if (goesOn) down(column(level, depth));
     const left = column(depth, depth);
-    drawLine(node, {
+    drawLine(group, {
       left: `${left}px`,
       top: '0px',
       width: `${-left - GAP}px`,
@@ -44,5 +45,6 @@ export function drawLines(spots) {
     });
     if (!last) down(left);
     if (spots[index + 1]?.depth > depth) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP);
+    node.append(group);
   }
 }

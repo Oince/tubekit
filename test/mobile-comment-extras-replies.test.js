@@ -279,11 +279,19 @@ test('an answer without the tree asks for a new setup once and then leaves the r
   expect(outline()).toStrictEqual([]);
 });
 
+test('overlapping lines are faded together so that the overlap is not darker', async () => {
+  await openTree([['a', ['c']], ['b']], ['a', 'b']);
+  const lines = document.querySelectorAll(`.${KEY}-lines > span`);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const line of lines) expect(getComputedStyle(line).borderLeftColor).toMatch(/^rgb\(/);
+  for (const node of box().children) expect(node.querySelectorAll(`.${KEY}-lines`).length).toBeLessThanOrEqual(1);
+});
+
 test('another video and turning the feature off leave nothing behind', async () => {
   const { stop } = await openTree([['a', ['c']], ['b']], ['a', 'b']);
   history.pushState(null, '', `/watch?v=${SECOND}`);
   window.dispatchEvent(new Event('state-navigateend'));
-  expect(document.querySelector(`.${KEY}-line, .${KEY}-more, .${KEY}-list`)).toBe(null);
+  expect(document.querySelector(`.${KEY}-lines, .${KEY}-more, .${KEY}-list`)).toBe(null);
   await advance(1200);
   stop();
   expect(document.querySelector(`[class*="${KEY}"], [id^="${KEY}"]`)).toBe(null);
