@@ -30,7 +30,6 @@ function askBlankPage(videoId, signal) {
 export function createDesktopSetup(signal) {
   let asked = null;
   return {
-    asked: () => Boolean(asked),
     get(videoId) {
       asked ??= askBlankPage(videoId, signal);
       return asked;

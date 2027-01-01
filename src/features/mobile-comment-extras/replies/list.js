@@ -1,6 +1,6 @@
-import { mobileCommentId, pressMobileReplies, readMobileReplies } from '../../../core/youtube.js';
+import { byCommentTime, mobileCommentId, pressMobileReplies, readMobileReplies } from '../../../core/youtube.js';
 import { holdPlace } from '../reading-place.js';
-import { arrange, byTime, repliesUnder } from './arrange.js';
+import { ancestors, arrange, repliesUnder } from './arrange.js';
 import { PREFIX, STEP } from './constants.js';
 import { drawLines, eraseLines } from './lines.js';
 
@@ -64,9 +64,13 @@ export function createReplyList(box, thread, { onChange }) {
     askSearchBatch();
   };
 
-  const openRest = () => {
+  const anchorToEnd = () => {
     anchor = lowest(readMobileReplies(box).items);
-    release([...held].sort(byTime));
+  };
+
+  const openRest = () => {
+    anchorToEnd();
+    release([...held].sort(byCommentTime));
     onChange();
   };
 
@@ -101,25 +105,26 @@ export function createReplyList(box, thread, { onChange }) {
   };
 
   const draw = (present, more) => {
-    const newest = [...present.keys()].sort(byTime).at(-1);
-    const waits = id => held.has(id) || Boolean(more) && !present.has(id) && id > newest;
+    const newest = [...present.keys()].sort(byCommentTime).at(-1);
+    const waits = id => held.has(id) || Boolean(more) && !present.has(id) && byCommentTime(newest, id) < 0;
+    const unfinished = new Set([...parents.keys()].filter(waits).flatMap(id => ancestors(parents, id)));
     const plan = arrange({
       shown: [...present.keys()].filter(id => !held.has(id)),
       parents,
-      hasMore: id => repliesUnder(parents, id).some(waits),
+      hasMore: id => unfinished.has(id),
       hasRest: !search && (held.size > 0 || Boolean(more)),
     });
-    const usesNative = spot => spot.kind === 'more' && spot.id === REST && !held.size;
-    const wanted = new Set(plan.filter(spot => spot.kind === 'more' && !usesNative(spot)).map(spot => spot.id));
+    const nodeFor = ({ kind, id }) => {
+      if (kind === 'reply') return present.get(id);
+      return id === REST && !held.size ? more : buttonFor(id);
+    };
+    const spots = plan.map(spot => ({ ...spot, node: nodeFor(spot) }));
+    const used = new Set(spots.map(({ node }) => node));
     for (const [id, holder] of buttons) {
-      if (wanted.has(id)) continue;
+      if (used.has(holder)) continue;
       holder.remove();
       buttons.delete(id);
     }
-    const spots = plan.map(spot => ({
-      ...spot,
-      node: spot.kind === 'reply' ? present.get(spot.id) : usesNative(spot) ? more : buttonFor(spot.id),
-    }));
     box.classList.add(LIST_CLASS);
     for (const [id, item] of present) item.classList.toggle(HIDDEN_CLASS, held.has(id));
     if (more) {
@@ -135,17 +140,17 @@ export function createReplyList(box, thread, { onChange }) {
 
   return {
     thread,
-    searching: () => Boolean(search),
     firstCursor: () => first,
     remember(cursor) {
       first ??= cursor;
     },
-    anchorToEnd() {
-      anchor = lowest(readMobileReplies(box).items);
+    pressed(resize) {
+      if (search) return;
+      resize(BATCH);
+      anchorToEnd();
     },
-    update(nextParents, scroller, settling) {
+    update({ items, more }, nextParents, scroller, settling) {
       parents = nextParents;
-      const { items, more } = readMobileReplies(box);
       const present = new Map();
       for (const item of items) {
         const id = mobileCommentId(item);

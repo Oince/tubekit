@@ -1,4 +1,4 @@
-import { findMobileReplyBoxes, mobileRepliesThread, pressedMobileReplies, readMobileReplies, videoPageId } from '../../../core/youtube.js';
+import { findMobileReplyBoxes, mobileCommentThread, pressedMobileReplies, readMobileReplies, videoPageId } from '../../../core/youtube.js';
 import { createDesktopSetup } from './desktop-setup.js';
 import { createReplyList } from './list.js';
 import { createRelations } from './relations.js';
@@ -6,25 +6,24 @@ import { addStyles, removeStyles } from './styles.js';
 
 const FOLLOW_FOR = 1000;
 const SETTLE_MARGIN = 50;
-const BATCH = 10;
 
 export function createReplies() {
   const controller = new AbortController();
   const { signal } = controller;
   const setup = createDesktopSetup(signal);
-  const relations = createRelations({ setup, onChange: () => follow() });
+  const relations = createRelations({ setup, onChange: follow });
   const lists = new Map();
   let scroller = null;
   let frame = 0;
   let followUntil = 0;
 
   const listOf = box => {
-    const thread = mobileRepliesThread(box);
+    const thread = mobileCommentThread(box);
     if (!thread) return null;
     const known = lists.get(box);
     if (known?.thread === thread) return known;
     known?.remove();
-    const list = createReplyList(box, thread, { onChange: () => follow() });
+    const list = createReplyList(box, thread, { onChange: follow });
     lists.set(box, list);
     return list;
   };
@@ -32,14 +31,14 @@ export function createReplies() {
   const updateBox = box => {
     const list = listOf(box);
     if (!list) return;
-    const { items, cursor } = readMobileReplies(box);
-    if (cursor) list.remember(cursor.token);
-    if (!items.length || !list.firstCursor()) return;
+    const replies = readMobileReplies(box);
+    if (replies.cursor) list.remember(replies.cursor.token);
+    if (!replies.items.length || !list.firstCursor()) return;
     relations.ask(list.thread, list.firstCursor(), videoPageId());
     const parents = relations.parents(list.thread);
     if (!parents) return;
     const settling = performance.now() < followUntil - SETTLE_MARGIN;
-    relations.find(list.thread, list.update(parents, scroller, settling));
+    relations.find(list.thread, list.update(replies, parents, scroller, settling));
   };
 
   const updateAll = () => {
@@ -51,7 +50,7 @@ export function createReplies() {
     }
     if (!boxes.length) return;
     addStyles();
-    if (!setup.asked()) setup.get(videoPageId());
+    setup.get(videoPageId());
     for (const box of boxes) updateBox(box);
   };
 
@@ -73,9 +72,8 @@ export function createReplies() {
     list.remember(pressed.cursor.token);
     if (!readMobileReplies(pressed.box).items.length) {
       relations.ask(list.thread, list.firstCursor(), videoPageId(), { retry: true });
-    } else if (relations.parents(list.thread) && !list.searching()) {
-      pressed.resize(BATCH);
-      list.anchorToEnd();
+    } else if (relations.parents(list.thread)) {
+      list.pressed(pressed.resize);
     }
     follow();
   }, { capture: true, signal });

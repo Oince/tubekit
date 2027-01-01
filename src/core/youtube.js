@@ -633,30 +633,30 @@ function rewriteField(bytes, number, rewrite) {
   return result;
 }
 
-function resizeReplies(token, size) {
-  const resize = options => {
-    const fields = readFields(options);
-    const field = fields.find(({ number }) => number === REPLIES_SIZE_FIELD);
-    if (!field) throw new Error('the token has no size');
-    field.bytes = [...writeNumber(REPLIES_SIZE_FIELD * 8), ...writeNumber(size)];
-    return fields.flatMap(({ bytes }) => bytes);
-  };
+function setNumberField(fields, number, value) {
+  const field = fields.find(item => item.number === number);
+  if (!field) throw new Error(`the token has no field ${number}`);
+  field.bytes = [...writeNumber(number * 8), ...writeNumber(value)];
+  return fields.flatMap(({ bytes }) => bytes);
+}
+
+function rewriteOptions(token, optionsField, rewrite) {
   return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD,
-    request => rewriteField(request, REPLIES_OPTIONS_FIELD, resize)));
+    request => rewriteField(request, optionsField, rewrite)));
+}
+
+function resizeReplies(token, size) {
+  return rewriteOptions(token, REPLIES_OPTIONS_FIELD, options => setNumberField(readFields(options), REPLIES_SIZE_FIELD, size));
 }
 
 function sortByNewest(options) {
   const fields = readFields(options).filter(field => field.number !== COMMENTS_PINNED_PREVIEW_FIELD);
-  const sort = fields.find(field => field.number === COMMENTS_SORT_FIELD);
-  if (!sort) throw new Error('the token has no sort');
-  sort.bytes = [...writeNumber(COMMENTS_SORT_FIELD * 8), NEWEST_SORT];
-  return fields.flatMap(field => field.bytes);
+  return setNumberField(fields, COMMENTS_SORT_FIELD, NEWEST_SORT);
 }
 
 export function newestCommentsToken(token) {
   try {
-    return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD,
-      request => rewriteField(request, COMMENTS_OPTIONS_FIELD, sortByNewest)));
+    return rewriteOptions(token, COMMENTS_OPTIONS_FIELD, sortByNewest);
   } catch {
     return null;
   }
@@ -701,14 +701,24 @@ function threadOf(commentId) {
   return commentId.split('.')[0];
 }
 
-function threadOfCursor(holder) {
-  const id = holder.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR)?.data?.commentId;
-  return typeof id === 'string' ? threadOf(id) : null;
+export function byCommentTime(a, b) {
+  return a < b ? -1 : 1;
+}
+
+export function mobileCommentId(item) {
+  const id = item.data?.commentId;
+  return typeof id === 'string' ? id : null;
+}
+
+export function mobileCommentThread(node) {
+  const item = node.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR);
+  const id = item ? mobileCommentId(item) : null;
+  return id === null ? null : threadOf(id);
 }
 
 export function readMobileComment(item) {
-  const id = item.data?.commentId;
-  if (typeof id !== 'string') return null;
+  const id = mobileCommentId(item);
+  if (id === null) return null;
   return {
     id,
     thread: id.includes('.') ? threadOf(id) : null,
@@ -732,14 +742,19 @@ export function isInMobileComments(node) {
 export function upcomingMobileCommentCursors() {
   return [...document.querySelectorAll(MOBILE_COMMENTS_CURSOR_SELECTOR)].flatMap(holder => {
     const token = holder.data?.continuationEndpoint?.continuationCommand?.token;
-    return typeof token === 'string' ? [{ holder, token, thread: threadOfCursor(holder) }] : [];
+    return typeof token === 'string' ? [{ holder, token, thread: mobileCommentThread(holder) }] : [];
   });
+}
+
+function buttonCursor(holder) {
+  const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
+  return typeof command?.token === 'string' ? command : null;
 }
 
 export function pressedMobileCommentCursor(event) {
   const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
-  const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
-  return typeof token === 'string' ? { token, thread: threadOfCursor(holder) } : null;
+  const cursor = buttonCursor(holder);
+  return cursor ? { token: cursor.token, thread: mobileCommentThread(holder) } : null;
 }
 
 function findInside(value, name) {
@@ -815,11 +830,6 @@ export async function readDesktopSetup(videoId, signal) {
   return DESKTOP_SETUP_PATTERN.exec(await response.text())?.[1] ?? null;
 }
 
-export function mobileCommentId(item) {
-  const id = item.data?.commentId;
-  return typeof id === 'string' ? id : null;
-}
-
 export function findMobileCommentIcon(item) {
   return item.querySelector(MOBILE_COMMENT_ICON_SELECTOR);
 }
@@ -828,21 +838,10 @@ export function findMobileReplyBoxes() {
   return [...document.querySelectorAll(MOBILE_REPLIES_SELECTOR)];
 }
 
-export function mobileRepliesThread(box) {
-  const comment = box.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_REPLY_NAME);
-  const id = comment && mobileCommentId(comment);
-  return id ? threadOf(id) : null;
-}
-
-function repliesCursor(holder) {
-  const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
-  return typeof command?.token === 'string' ? command : null;
-}
-
 export function readMobileReplies(box) {
   const children = [...box.children];
   const more = children.find(child => child.localName === MOBILE_REPLIES_CURSOR_NAME) ?? null;
-  return { items: children.filter(child => child.localName === MOBILE_REPLY_NAME), more, cursor: repliesCursor(more) };
+  return { items: children.filter(child => child.localName === MOBILE_REPLY_NAME), more, cursor: buttonCursor(more) };
 }
 
 function resizeCursor(cursor, size) {
@@ -865,7 +864,7 @@ export function pressMobileReplies(box, size) {
 export function pressedMobileReplies(event) {
   const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
   const box = holder?.closest(MOBILE_REPLIES_SELECTOR);
-  const cursor = repliesCursor(holder);
+  const cursor = buttonCursor(holder);
   return box && cursor ? { box, cursor, resize: size => resizeCursor(cursor, size) } : null;
 }
 

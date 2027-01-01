@@ -32,7 +32,6 @@ export function createRelations({ setup, onChange }) {
       thread.next = answer.next;
       thread.pages += 1;
     } else {
-      thread.next = null;
       thread.failed = true;
     }
     onChange();

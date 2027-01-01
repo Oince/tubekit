@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { advance, loadPage, startFeature, startMain, stubProperty } from './helpers.js';
+import { block, encode, flag, text } from './tokens.js';
 import { arrange } from '../src/features/mobile-comment-extras/replies/arrange.js';
 
 const KEY = 'tubekit-mobile-comment-extras-replies';
@@ -8,11 +9,6 @@ const SECOND = 'bbbbbbbbbbb';
 const DESKTOP = 'https://www.youtube.com';
 const SETUP = 'desktop-setup';
 
-const number = value => (value < 128 ? [value] : [value % 128 + 128, ...number(Math.floor(value / 128))]);
-const text = value => [...value].map(char => char.charCodeAt(0));
-const block = (id, content) => [...number(id * 8 + 2), ...number(content.length), ...content];
-const flag = (id, value) => [...number(id * 8), ...number(value)];
-const encode = bytes => encodeURIComponent(btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_'));
 const cursorToken = (size, place = 'start') => encode([
   ...flag(3, 6),
   ...block(6, [...block(1, text(place)), ...block(3, [...block(2, text('thread')), ...flag(9, size)])]),
@@ -102,10 +98,7 @@ async function watchPage() {
 
 async function openReplies(names, { next = cursorToken(10, 'next') } = {}) {
   holder().querySelector('button').click();
-  more(null);
-  show(...names);
-  more(next);
-  await advance(1200);
+  await arrive(names, next);
 }
 
 async function openTree(nodes, names, options) {

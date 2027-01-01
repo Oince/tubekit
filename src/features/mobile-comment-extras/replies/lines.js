@@ -28,7 +28,7 @@ function drawLine(node, style) {
 
 export function drawLines(spots) {
   const tops = spots.map(({ node }) => iconTop(node));
-  for (const [index, { node, depth, last, lines, parent }] of spots.entries()) {
+  for (const [index, { node, depth, last, lines }] of spots.entries()) {
     eraseLines(node);
     const down = (left, top = 0) => drawLine(node, { left: `${left}px`, top: `${top}px`, bottom: '0px', borderLeftWidth: '1.5px' });
     for (const [level, goesOn] of lines.entries()) if (goesOn) down(column(level, depth));
@@ -43,6 +43,6 @@ export function drawLines(spots) {
       borderBottomLeftRadius: '10px',
     });
     if (!last) down(left);
-    if (parent) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP);
+    if (spots[index + 1]?.depth > depth) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP);
   }
 }

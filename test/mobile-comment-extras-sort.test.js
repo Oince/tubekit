@@ -1,17 +1,12 @@
 import { expect, test } from 'vitest';
 import { advance, loadPage, onCleanup, startFeature, stubProperty } from './helpers.js';
+import { block, encode, flag, text } from './tokens.js';
 
 const KEY = 'tubekit-mobile-comment-extras-sort';
 const TARGET = 'engagement-panel-comments-section';
 const FIRST = 'aaaaaaaaaaa';
 const SECOND = 'bbbbbbbbbbb';
 const GIVE_UP = 10_100;
-
-const number = value => (value < 128 ? [value] : [value % 128 + 128, ...number(Math.floor(value / 128))]);
-const text = value => [...value].map(char => char.charCodeAt(0));
-const block = (id, content) => [...number(id * 8 + 2), ...number(content.length), ...content];
-const flag = (id, value) => [...number(id * 8), value];
-const encode = bytes => encodeURIComponent(btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_'));
 
 function token(videoId, { sort = 0, preview = true } = {}) {
   const options = [...block(4, text(videoId)), ...flag(6, sort), ...flag(15, 2), ...(preview ? block(37, text('preview')) : [])];

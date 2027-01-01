@@ -582,26 +582,24 @@
 		if (!found) throw new Error(`the token has no field ${number}`);
 		return result;
 	}
+	function setNumberField(fields, number, value) {
+		const field = fields.find((item) => item.number === number);
+		if (!field) throw new Error(`the token has no field ${number}`);
+		field.bytes = [...writeNumber(number * 8), ...writeNumber(value)];
+		return fields.flatMap(({ bytes }) => bytes);
+	}
+	function rewriteOptions(token, optionsField, rewrite) {
+		return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD, (request) => rewriteField(request, optionsField, rewrite)));
+	}
 	function resizeReplies(token, size) {
-		const resize = (options) => {
-			const fields = readFields(options);
-			const field = fields.find(({ number }) => number === REPLIES_SIZE_FIELD);
-			if (!field) throw new Error("the token has no size");
-			field.bytes = [...writeNumber(72), ...writeNumber(size)];
-			return fields.flatMap(({ bytes }) => bytes);
-		};
-		return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD, (request) => rewriteField(request, REPLIES_OPTIONS_FIELD, resize)));
+		return rewriteOptions(token, REPLIES_OPTIONS_FIELD, (options) => setNumberField(readFields(options), REPLIES_SIZE_FIELD, size));
 	}
 	function sortByNewest(options) {
-		const fields = readFields(options).filter((field) => field.number !== COMMENTS_PINNED_PREVIEW_FIELD);
-		const sort = fields.find((field) => field.number === COMMENTS_SORT_FIELD);
-		if (!sort) throw new Error("the token has no sort");
-		sort.bytes = [...writeNumber(48), NEWEST_SORT];
-		return fields.flatMap((field) => field.bytes);
+		return setNumberField(readFields(options).filter((field) => field.number !== COMMENTS_PINNED_PREVIEW_FIELD), COMMENTS_SORT_FIELD, NEWEST_SORT);
 	}
 	function newestCommentsToken(token) {
 		try {
-			return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD, (request) => rewriteField(request, COMMENTS_OPTIONS_FIELD, sortByNewest)));
+			return rewriteOptions(token, COMMENTS_OPTIONS_FIELD, sortByNewest);
 		} catch {
 			return null;
 		}
@@ -640,13 +638,21 @@
 	function threadOf(commentId) {
 		return commentId.split(".")[0];
 	}
-	function threadOfCursor(holder) {
-		const id = holder.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR)?.data?.commentId;
-		return typeof id === "string" ? threadOf(id) : null;
+	function byCommentTime(a, b) {
+		return a < b ? -1 : 1;
+	}
+	function mobileCommentId(item) {
+		const id = item.data?.commentId;
+		return typeof id === "string" ? id : null;
+	}
+	function mobileCommentThread(node) {
+		const item = node.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_COMMENT_ITEM_SELECTOR);
+		const id = item ? mobileCommentId(item) : null;
+		return id === null ? null : threadOf(id);
 	}
 	function readMobileComment(item) {
-		const id = item.data?.commentId;
-		if (typeof id !== "string") return null;
+		const id = mobileCommentId(item);
+		if (id === null) return null;
 		return {
 			id,
 			thread: id.includes(".") ? threadOf(id) : null,
@@ -670,16 +676,20 @@
 			return typeof token === "string" ? [{
 				holder,
 				token,
-				thread: threadOfCursor(holder)
+				thread: mobileCommentThread(holder)
 			}] : [];
 		});
 	}
+	function buttonCursor(holder) {
+		const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
+		return typeof command?.token === "string" ? command : null;
+	}
 	function pressedMobileCommentCursor(event) {
 		const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
-		const token = holder?.data?.button?.buttonRenderer?.command?.continuationCommand?.token;
-		return typeof token === "string" ? {
-			token,
-			thread: threadOfCursor(holder)
+		const cursor = buttonCursor(holder);
+		return cursor ? {
+			token: cursor.token,
+			thread: mobileCommentThread(holder)
 		} : null;
 	}
 	function findInside(value, name) {
@@ -758,24 +768,11 @@
 		});
 		return DESKTOP_SETUP_PATTERN.exec(await response.text())?.[1] ?? null;
 	}
-	function mobileCommentId(item) {
-		const id = item.data?.commentId;
-		return typeof id === "string" ? id : null;
-	}
 	function findMobileCommentIcon(item) {
 		return item.querySelector(MOBILE_COMMENT_ICON_SELECTOR);
 	}
 	function findMobileReplyBoxes() {
 		return [...document.querySelectorAll(MOBILE_REPLIES_SELECTOR)];
-	}
-	function mobileRepliesThread(box) {
-		const comment = box.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_REPLY_NAME);
-		const id = comment && mobileCommentId(comment);
-		return id ? threadOf(id) : null;
-	}
-	function repliesCursor(holder) {
-		const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
-		return typeof command?.token === "string" ? command : null;
 	}
 	function readMobileReplies(box) {
 		const children = [...box.children];
@@ -783,7 +780,7 @@
 		return {
 			items: children.filter((child) => child.localName === MOBILE_REPLY_NAME),
 			more,
-			cursor: repliesCursor(more)
+			cursor: buttonCursor(more)
 		};
 	}
 	function resizeCursor(cursor, size) {
@@ -804,7 +801,7 @@
 	function pressedMobileReplies(event) {
 		const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
 		const box = holder?.closest(MOBILE_REPLIES_SELECTOR);
-		const cursor = repliesCursor(holder);
+		const cursor = buttonCursor(holder);
 		return box && cursor ? {
 			box,
 			cursor,
@@ -1823,7 +1820,6 @@
 	function createDesktopSetup(signal) {
 		let asked = null;
 		return {
-			asked: () => Boolean(asked),
 			get(videoId) {
 				asked ??= askBlankPage(videoId, signal);
 				return asked;
@@ -1833,19 +1829,18 @@
 			}
 		};
 	}
-	var byTime = (a, b) => a < b ? -1 : 1;
 	function ancestors(parents, id) {
 		const line = [];
 		for (let at = parents.get(id) ?? null; at && !line.includes(at); at = parents.get(at) ?? null) line.unshift(at);
 		return line;
 	}
 	function repliesUnder(parents, root) {
-		return [...parents.keys()].filter((id) => ancestors(parents, id).includes(root)).sort(byTime);
+		return [...parents.keys()].filter((id) => ancestors(parents, id).includes(root)).sort(byCommentTime);
 	}
 	function arrange({ shown, parents, hasMore, hasRest }) {
 		const visible = new Set(shown);
 		const groups = new Map();
-		for (const id of [...shown].sort(byTime)) {
+		for (const id of [...shown].sort(byCommentTime)) {
 			const line = ancestors(parents, id).filter((at) => visible.has(at));
 			const parent = line[1] ?? line.at(-1) ?? null;
 			groups.set(parent, [...groups.get(parent) ?? [], id]);
@@ -1862,18 +1857,13 @@
 			});
 			for (const [index, entry] of entries.entries()) {
 				const last = index === entries.length - 1;
-				const spot = {
+				spots.push({
 					...entry,
 					depth,
 					last,
-					lines,
-					parent: false
-				};
-				spots.push(spot);
-				if (entry.kind === "more" || depth === 2) continue;
-				const before = spots.length;
-				visit(entry.id, depth + 1, [...lines, !last]);
-				spot.parent = spots.length > before;
+					lines
+				});
+				if (entry.kind === "reply" && depth < 2) visit(entry.id, depth + 1, [...lines, !last]);
 			}
 		};
 		visit(null, 0, []);
@@ -1900,7 +1890,7 @@
 	}
 	function drawLines(spots) {
 		const tops = spots.map(({ node }) => iconTop(node));
-		for (const [index, { node, depth, last, lines, parent }] of spots.entries()) {
+		for (const [index, { node, depth, last, lines }] of spots.entries()) {
 			eraseLines(node);
 			const down = (left, top = 0) => drawLine(node, {
 				left: `${left}px`,
@@ -1920,12 +1910,12 @@
 				borderBottomLeftRadius: "10px"
 			});
 			if (!last) down(left);
-			if (parent) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP$1);
+			if (spots[index + 1]?.depth > depth) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP$1);
 		}
 	}
 	var LIST_CLASS = `${PREFIX$2}-list`;
 	var HIDDEN_CLASS = `${PREFIX$2}-hidden`;
-	var BATCH$1 = 10;
+	var BATCH = 10;
 	var SEARCH_BATCH = 200;
 	var MAX_SEARCHES = 3;
 	var GIVE_UP = 1e4;
@@ -1956,7 +1946,7 @@
 			onChange();
 		};
 		const release = (ids) => {
-			const next = ids.filter((id) => held.has(id)).slice(0, BATCH$1);
+			const next = ids.filter((id) => held.has(id)).slice(0, BATCH);
 			for (const id of next) held.delete(id);
 			return next.length > 0;
 		};
@@ -1979,9 +1969,12 @@
 			onChange();
 			askSearchBatch();
 		};
-		const openRest = () => {
+		const anchorToEnd = () => {
 			anchor = lowest(readMobileReplies(box).items);
-			release([...held].sort(byTime));
+		};
+		const openRest = () => {
+			anchorToEnd();
+			release([...held].sort(byCommentTime));
 			onChange();
 		};
 		const buttonFor = (id) => {
@@ -2013,25 +2006,29 @@
 			else search.next = setTimeout(askSearchBatch, NEXT_SEARCH_DELAY);
 		};
 		const draw = (present, more) => {
-			const newest = [...present.keys()].sort(byTime).at(-1);
-			const waits = (id) => held.has(id) || Boolean(more) && !present.has(id) && id > newest;
+			const newest = [...present.keys()].sort(byCommentTime).at(-1);
+			const waits = (id) => held.has(id) || Boolean(more) && !present.has(id) && byCommentTime(newest, id) < 0;
+			const unfinished = new Set([...parents.keys()].filter(waits).flatMap((id) => ancestors(parents, id)));
 			const plan = arrange({
 				shown: [...present.keys()].filter((id) => !held.has(id)),
 				parents,
-				hasMore: (id) => repliesUnder(parents, id).some(waits),
+				hasMore: (id) => unfinished.has(id),
 				hasRest: !search && (held.size > 0 || Boolean(more))
 			});
-			const usesNative = (spot) => spot.kind === "more" && spot.id === REST && !held.size;
-			const wanted = new Set(plan.filter((spot) => spot.kind === "more" && !usesNative(spot)).map((spot) => spot.id));
+			const nodeFor = ({ kind, id }) => {
+				if (kind === "reply") return present.get(id);
+				return id === REST && !held.size ? more : buttonFor(id);
+			};
+			const spots = plan.map((spot) => ({
+				...spot,
+				node: nodeFor(spot)
+			}));
+			const used = new Set(spots.map(({ node }) => node));
 			for (const [id, holder] of buttons) {
-				if (wanted.has(id)) continue;
+				if (used.has(holder)) continue;
 				holder.remove();
 				buttons.delete(id);
 			}
-			const spots = plan.map((spot) => ({
-				...spot,
-				node: spot.kind === "reply" ? present.get(spot.id) : usesNative(spot) ? more : buttonFor(spot.id)
-			}));
 			box.classList.add(LIST_CLASS);
 			for (const [id, item] of present) item.classList.toggle(HIDDEN_CLASS, held.has(id));
 			if (more) {
@@ -2046,17 +2043,17 @@
 		};
 		return {
 			thread,
-			searching: () => Boolean(search),
 			firstCursor: () => first,
 			remember(cursor) {
 				first ??= cursor;
 			},
-			anchorToEnd() {
-				anchor = lowest(readMobileReplies(box).items);
+			pressed(resize) {
+				if (search) return;
+				resize(BATCH);
+				anchorToEnd();
 			},
-			update(nextParents, scroller, settling) {
+			update({ items, more }, nextParents, scroller, settling) {
 				parents = nextParents;
-				const { items, more } = readMobileReplies(box);
 				const present = new Map();
 				for (const item of items) {
 					const id = mobileCommentId(item);
@@ -2128,10 +2125,7 @@
 				for (const [id, parent] of answer.parents) thread.parents.set(id, parent);
 				thread.next = answer.next;
 				thread.pages += 1;
-			} else {
-				thread.next = null;
-				thread.failed = true;
-			}
+			} else thread.failed = true;
 			onChange();
 		};
 		return {
@@ -2197,40 +2191,39 @@
 	var removeStyles$1 = () => removeStyle(STYLE_ID$2);
 	var FOLLOW_FOR = 1e3;
 	var SETTLE_MARGIN = 50;
-	var BATCH = 10;
 	function createReplies() {
 		const controller = new AbortController();
 		const { signal } = controller;
 		const setup = createDesktopSetup(signal);
 		const relations = createRelations({
 			setup,
-			onChange: () => follow()
+			onChange: follow
 		});
 		const lists = new Map();
 		let scroller = null;
 		let frame = 0;
 		let followUntil = 0;
 		const listOf = (box) => {
-			const thread = mobileRepliesThread(box);
+			const thread = mobileCommentThread(box);
 			if (!thread) return null;
 			const known = lists.get(box);
 			if (known?.thread === thread) return known;
 			known?.remove();
-			const list = createReplyList(box, thread, { onChange: () => follow() });
+			const list = createReplyList(box, thread, { onChange: follow });
 			lists.set(box, list);
 			return list;
 		};
 		const updateBox = (box) => {
 			const list = listOf(box);
 			if (!list) return;
-			const { items, cursor } = readMobileReplies(box);
-			if (cursor) list.remember(cursor.token);
-			if (!items.length || !list.firstCursor()) return;
+			const replies = readMobileReplies(box);
+			if (replies.cursor) list.remember(replies.cursor.token);
+			if (!replies.items.length || !list.firstCursor()) return;
 			relations.ask(list.thread, list.firstCursor(), videoPageId());
 			const parents = relations.parents(list.thread);
 			if (!parents) return;
 			const settling = performance.now() < followUntil - SETTLE_MARGIN;
-			relations.find(list.thread, list.update(parents, scroller, settling));
+			relations.find(list.thread, list.update(replies, parents, scroller, settling));
 		};
 		const updateAll = () => {
 			const boxes = findMobileReplyBoxes();
@@ -2241,7 +2234,7 @@
 			}
 			if (!boxes.length) return;
 			addStyles$2();
-			if (!setup.asked()) setup.get(videoPageId());
+			setup.get(videoPageId());
 			for (const box of boxes) updateBox(box);
 		};
 		const run = () => {
@@ -2259,10 +2252,7 @@
 			if (!list) return;
 			list.remember(pressed.cursor.token);
 			if (!readMobileReplies(pressed.box).items.length) relations.ask(list.thread, list.firstCursor(), videoPageId(), { retry: true });
-			else if (relations.parents(list.thread) && !list.searching()) {
-				pressed.resize(BATCH);
-				list.anchorToEnd();
-			}
+			else if (relations.parents(list.thread)) list.pressed(pressed.resize);
 			follow();
 		}, {
 			capture: true,
