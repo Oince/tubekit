@@ -195,6 +195,8 @@ export async function startMain() {
       started.push(`${feature.id} in chat`);
       return runStart(startInChat);
     };
+    const startInBlankPage = feature.startInBlankPage;
+    if (startInBlankPage) feature.startInBlankPage = () => runStart(startInBlankPage);
   }
   await import('../src/main.js');
   return { features, started };

@@ -1,4 +1,4 @@
-import { isChatPage } from './core/youtube.js';
+import { isChatPage, isDesktopBlankPage } from './core/youtube.js';
 import features from './features/index.js';
 
 function inFrame() {
@@ -12,5 +12,6 @@ function inFrame() {
 const framed = inFrame();
 for (const feature of features) {
   if (isChatPage()) feature.startInChat?.();
+  else if (framed && isDesktopBlankPage()) feature.startInBlankPage?.();
   else if (!framed || feature.frames) feature.start();
 }

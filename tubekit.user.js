@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.3
+// @version      0.12.4
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -376,6 +376,9 @@
 	}
 	var DESKTOP_ORIGIN = "https://www.youtube.com";
 	var MOBILE_ORIGIN = "https://m.youtube.com";
+	var BLANK_PATH = "/robots.txt";
+	var DESKTOP_BLANK_ADDRESS = `${DESKTOP_ORIGIN}${BLANK_PATH}`;
+	var DESKTOP_SETUP_PATTERN = /"appInstallData":"([^"]+)"/;
 	var MOBILE_VIDEO_INFO_SELECTOR = "ytm-slim-video-metadata-section-renderer";
 	var MOBILE_BELOW_PLAYER_SELECTOR = ".watch-below-the-player";
 	var MOBILE_PLAYER_AREA_SELECTOR = "#player-container-id";
@@ -405,6 +408,14 @@
 	var MOBILE_COMMENT_TEXT_CLASS = "YtmCommentRendererText";
 	var MOBILE_COMMENT_GIF_NOTICE_CLASS = "YtmCommentRendererUnsupportedText";
 	var MOBILE_COMMENT_DETAILS_CLASS = "YtmCommentRendererDetails";
+	var MOBILE_COMMENT_ICON_SELECTOR = ".YtmCommentRendererIconContainer";
+	var MOBILE_REPLIES_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-replies-renderer`;
+	var MOBILE_REPLY_NAME = "ytm-comment-renderer";
+	var MOBILE_REPLIES_CURSOR_NAME = "ytm-continuation-item-renderer";
+	var REPLY_PARENTS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=onResponseReceivedEndpoints`;
+	var REPLIES_OPTIONS_FIELD = 3;
+	var REPLIES_SIZE_FIELD = 9;
+	var REPLY_PARENTS_SIZE = 500;
 	function findMobileVideoInfo() {
 		return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
 	}
@@ -440,12 +451,13 @@
 	function canRequestChat() {
 		return Boolean(window.ytcfg?.get?.("INNERTUBE_CLIENT_VERSION"));
 	}
-	async function askDesktop(address, body, { client, signal } = {}) {
+	async function askDesktop(address, body, { client, signal, anonymous = false } = {}) {
 		const response = await fetch(address, {
 			method: "POST",
+			credentials: anonymous ? "omit" : "same-origin",
 			headers: {
 				"content-type": "application/json",
-				...await loginHeaders()
+				...anonymous ? {} : await loginHeaders()
 			},
 			body: JSON.stringify({
 				context: { client: {
@@ -569,6 +581,16 @@
 		});
 		if (!found) throw new Error(`the token has no field ${number}`);
 		return result;
+	}
+	function resizeReplies(token, size) {
+		const resize = (options) => {
+			const fields = readFields(options);
+			const field = fields.find(({ number }) => number === REPLIES_SIZE_FIELD);
+			if (!field) throw new Error("the token has no size");
+			field.bytes = [...writeNumber(72), ...writeNumber(size)];
+			return fields.flatMap(({ bytes }) => bytes);
+		};
+		return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD, (request) => rewriteField(request, REPLIES_OPTIONS_FIELD, resize)));
 	}
 	function sortByNewest(options) {
 		const fields = readFields(options).filter((field) => field.number !== COMMENTS_PINNED_PREVIEW_FIELD);
@@ -726,6 +748,95 @@
 			links
 		};
 	}
+	function isDesktopBlankPage() {
+		return location.origin === "https://www.youtube.com" && location.pathname === BLANK_PATH;
+	}
+	async function readDesktopSetup(videoId, signal) {
+		const response = await fetch(`/live_chat?v=${encodeURIComponent(videoId)}`, {
+			credentials: "omit",
+			signal
+		});
+		return DESKTOP_SETUP_PATTERN.exec(await response.text())?.[1] ?? null;
+	}
+	function mobileCommentId(item) {
+		const id = item.data?.commentId;
+		return typeof id === "string" ? id : null;
+	}
+	function findMobileCommentIcon(item) {
+		return item.querySelector(MOBILE_COMMENT_ICON_SELECTOR);
+	}
+	function findMobileReplyBoxes() {
+		return [...document.querySelectorAll(MOBILE_REPLIES_SELECTOR)];
+	}
+	function mobileRepliesThread(box) {
+		const comment = box.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_REPLY_NAME);
+		const id = comment && mobileCommentId(comment);
+		return id ? threadOf(id) : null;
+	}
+	function repliesCursor(holder) {
+		const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
+		return typeof command?.token === "string" ? command : null;
+	}
+	function readMobileReplies(box) {
+		const children = [...box.children];
+		const more = children.find((child) => child.localName === MOBILE_REPLIES_CURSOR_NAME) ?? null;
+		return {
+			items: children.filter((child) => child.localName === MOBILE_REPLY_NAME),
+			more,
+			cursor: repliesCursor(more)
+		};
+	}
+	function resizeCursor(cursor, size) {
+		try {
+			cursor.token = resizeReplies(cursor.token, size);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	function pressMobileReplies(box, size) {
+		const { more, cursor } = readMobileReplies(box);
+		const button = more?.querySelector("button");
+		if (!button || !cursor || !resizeCursor(cursor, size)) return false;
+		button.click();
+		return true;
+	}
+	function pressedMobileReplies(event) {
+		const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
+		const box = holder?.closest(MOBILE_REPLIES_SELECTOR);
+		const cursor = repliesCursor(holder);
+		return box && cursor ? {
+			box,
+			cursor,
+			resize: (size) => resizeCursor(cursor, size)
+		} : null;
+	}
+	async function requestReplyParents(token, setup, { loggedIn, signal }) {
+		const items = ((await askDesktop(REPLY_PARENTS_REQUEST, { continuation: resizeReplies(token, REPLY_PARENTS_SIZE) }, {
+			client: {
+				...commentsClient(),
+				configInfo: { appInstallData: setup }
+			},
+			anonymous: !loggedIn,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(COMMENTS_TIMEOUT)])
+		})).onResponseReceivedEndpoints ?? []).flatMap((part) => (part.appendContinuationItemsAction ?? part.reloadContinuationItemsCommand)?.continuationItems ?? []);
+		const parents = new Map();
+		const walk = (list, parent) => {
+			for (const item of list ?? []) {
+				const thread = item.commentThreadRenderer;
+				const id = thread?.commentViewModel?.commentViewModel?.commentId;
+				if (!id) continue;
+				parents.set(id, parent);
+				walk(thread.replies?.commentRepliesRenderer?.subThreads, id);
+			}
+		};
+		walk(items, null);
+		if (!parents.size) return null;
+		return {
+			parents,
+			next: findInside(items.find((item) => item.continuationItemRenderer), "continuationCommand")?.token ?? null
+		};
+	}
 	function hideSignal(event) {
 		event.stopImmediatePropagation();
 	}
@@ -822,9 +933,9 @@
 		svg.append(path);
 		return svg;
 	}
-	var PREFIX$3 = "tubekit-mobile-chat";
-	var MESSAGE_KEY = PREFIX$3;
-	var READY = "ready";
+	var PREFIX$4 = "tubekit-mobile-chat";
+	var MESSAGE_KEY$1 = PREFIX$4;
+	var READY$1 = "ready";
 	var CLOSE = "close";
 	function watchDrag(target, { accepts = () => true, tell, signal }) {
 		let drag = null;
@@ -871,7 +982,7 @@
 			if (find(event)) finish(true);
 		}, { signal });
 	}
-	var CLOSE_ID = `${PREFIX$3}-close`;
+	var CLOSE_ID = `${PREFIX$4}-close`;
 	var JUMP_SECONDS = 3;
 	var REWIND_SECONDS = 1;
 	function createCloseButton() {
@@ -891,7 +1002,7 @@
 		let ready = false;
 		let time = null;
 		let reported = null;
-		const tell = (message) => window.parent.postMessage({ [MESSAGE_KEY]: message }, MOBILE_ORIGIN);
+		const tell = (message) => window.parent.postMessage({ [MESSAGE_KEY$1]: message }, MOBILE_ORIGIN);
 		const reportTime = () => {
 			if (!replay || !ready || time === null) return;
 			if (reported === null || Math.abs(time - reported) > JUMP_SECONDS) reportTimeToChat(time + REWIND_SECONDS);
@@ -904,7 +1015,7 @@
 			if (!replay && !holder.querySelector("button")) holder.append(createCloseButton());
 			if (ready || !holder.querySelector("button")) return;
 			ready = true;
-			tell(READY);
+			tell(READY$1);
 			reportTime();
 		};
 		const connect = () => {
@@ -928,7 +1039,7 @@
 		};
 		window.addEventListener("message", (event) => {
 			if (event.origin !== "https://m.youtube.com" || event.source !== window.parent) return;
-			const message = event.data?.[MESSAGE_KEY];
+			const message = event.data?.[MESSAGE_KEY$1];
 			if (!message) return;
 			if (Number.isFinite(message.time)) time = message.time;
 			if (!observer) connect();
@@ -940,8 +1051,8 @@
 			document.getElementById(CLOSE_ID)?.remove();
 		};
 	}
-	var DRAGGING = `${PREFIX$3}-dragging`;
-	var SETTLING = `${PREFIX$3}-settling`;
+	var DRAGGING = `${PREFIX$4}-dragging`;
+	var SETTLING = `${PREFIX$4}-settling`;
 	var CLOSE_DISTANCE = 100;
 	function dragToClose(root, { canStart, onClose }) {
 		let dragging = false;
@@ -993,11 +1104,11 @@
 		const { signal } = controller;
 		let timer = 0;
 		const root = document.createElement("div");
-		root.className = `${PREFIX$3}-panel`;
+		root.className = `${PREFIX$4}-panel`;
 		const dark = isDarkPage();
-		root.classList.toggle(`${PREFIX$3}-dark`, dark);
+		root.classList.toggle(`${PREFIX$4}-dark`, dark);
 		const playerBottom = mobilePlayerBottom();
-		if (playerBottom > 0 && playerBottom < window.innerHeight * MAX_PLAYER_SHARE) root.style.setProperty(`--${PREFIX$3}-top`, `${playerBottom}px`);
+		if (playerBottom > 0 && playerBottom < window.innerHeight * MAX_PLAYER_SHARE) root.style.setProperty(`--${PREFIX$4}-top`, `${playerBottom}px`);
 		const frame = document.createElement("iframe");
 		frame.title = title;
 		frame.src = chatAddress(chat, dark);
@@ -1007,13 +1118,13 @@
 		close.append(closeIcon());
 		close.addEventListener("click", dismiss);
 		const handle = document.createElement("div");
-		handle.className = `${PREFIX$3}-handle`;
+		handle.className = `${PREFIX$4}-handle`;
 		root.append(handle, frame, close);
 		const sendTime = () => {
 			const player = findPlayer();
 			const videoId = currentVideoId(player);
 			const known = !isAdShowing(player) && playerFollowsVideo(player, videoId);
-			frame.contentWindow?.postMessage({ [MESSAGE_KEY]: { time: known ? playbackTime(player) : null } }, DESKTOP_ORIGIN);
+			frame.contentWindow?.postMessage({ [MESSAGE_KEY$1]: { time: known ? playbackTime(player) : null } }, DESKTOP_ORIGIN);
 		};
 		const connect = () => {
 			sendTime();
@@ -1021,12 +1132,12 @@
 		};
 		window.addEventListener("message", (event) => {
 			if (event.origin !== "https://www.youtube.com" || event.source !== frame.contentWindow) return;
-			const message = event.data?.[MESSAGE_KEY];
+			const message = event.data?.[MESSAGE_KEY$1];
 			if (message === "close") dismiss();
 			if (message?.drag) drag.follow(message.drag);
 			if (message !== "ready") return;
 			clearTimeout(timer);
-			root.classList.add(`${PREFIX$3}-ready`);
+			root.classList.add(`${PREFIX$4}-ready`);
 			sendTime();
 		}, { signal });
 		for (const type of ["timeupdate", "seeking"]) document.addEventListener(type, (event) => {
@@ -1076,10 +1187,10 @@
 	function removeStyle(id) {
 		document.getElementById(id)?.remove();
 	}
-	var STYLE_ID$3 = `${PREFIX$3}-styles`;
+	var STYLE_ID$4 = `${PREFIX$4}-styles`;
 	var HANDLE_HEIGHT = 24;
-	var css$3 = `
-  .${PREFIX$3}-open {
+	var css$4 = `
+  .${PREFIX$4}-open {
     display: block;
     box-sizing: border-box;
     width: calc(100% - 24px);
@@ -1091,13 +1202,13 @@
     color: #0f0f0f;
     font: 500 14px/40px Roboto, Arial, sans-serif;
   }
-  .${PREFIX$3}-open.${PREFIX$3}-dark {
+  .${PREFIX$4}-open.${PREFIX$4}-dark {
     background: rgba(255, 255, 255, 0.1);
     color: #f1f1f1;
   }
-  .${PREFIX$3}-panel {
+  .${PREFIX$4}-panel {
     position: fixed;
-    top: var(--${PREFIX$3}-top, calc(48px + min(100vw, 100vh) * 9 / 16));
+    top: var(--${PREFIX$4}-top, calc(48px + min(100vw, 100vh) * 9 / 16));
     right: 0;
     bottom: 0;
     left: 0;
@@ -1105,20 +1216,20 @@
     background: #fff;
     color: #0f0f0f;
   }
-  .${PREFIX$3}-panel.${PREFIX$3}-dark {
+  .${PREFIX$4}-panel.${PREFIX$4}-dark {
     background: #0f0f0f;
     color: #f1f1f1;
   }
-  .${PREFIX$3}-panel.${PREFIX$3}-dragging {
+  .${PREFIX$4}-panel.${PREFIX$4}-dragging {
     z-index: 9999;
     box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.2);
   }
-  .${PREFIX$3}-panel.${PREFIX$3}-settling {
+  .${PREFIX$4}-panel.${PREFIX$4}-settling {
     transition: transform 200ms ease-out;
     pointer-events: none;
   }
-  html:has(.${PREFIX$3}-panel:not(.${PREFIX$3}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
-  .${PREFIX$3}-handle {
+  html:has(.${PREFIX$4}-panel:not(.${PREFIX$4}-dragging)) ${MOBILE_BELOW_PLAYER_SELECTOR} { visibility: hidden !important; }
+  .${PREFIX$4}-handle {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1127,7 +1238,7 @@
     -webkit-user-select: none;
     user-select: none;
   }
-  .${PREFIX$3}-handle::before {
+  .${PREFIX$4}-handle::before {
     content: '';
     width: 40px;
     height: 4px;
@@ -1135,13 +1246,13 @@
     background: currentColor;
     opacity: 0.3;
   }
-  .${PREFIX$3}-panel iframe {
+  .${PREFIX$4}-panel iframe {
     display: block;
     width: 100%;
     height: calc(100% - ${HANDLE_HEIGHT}px);
     border: 0;
   }
-  .${PREFIX$3}-panel button {
+  .${PREFIX$4}-panel button {
     position: absolute;
     top: 28px;
     right: 8px;
@@ -1155,10 +1266,10 @@
     background: none;
     color: inherit;
   }
-  .${PREFIX$3}-panel.${PREFIX$3}-ready button { display: none; }
+  .${PREFIX$4}-panel.${PREFIX$4}-ready button { display: none; }
 `;
-	var addStyles$3 = () => addStyle(STYLE_ID$3, css$3);
-	var removeStyles$2 = () => removeStyle(STYLE_ID$3);
+	var addStyles$4 = () => addStyle(STYLE_ID$4, css$4);
+	var removeStyles$3 = () => removeStyle(STYLE_ID$4);
 	var RETRY_DELAY = 5e3;
 	var MAX_REQUESTS = 3;
 	function start$3() {
@@ -1192,16 +1303,16 @@
 			const info = findMobileVideoInfo();
 			if (!info) return;
 			if (!button) {
-				addStyles$3();
+				addStyles$4();
 				button = document.createElement("button");
 				button.type = "button";
-				button.className = `${PREFIX$3}-open`;
+				button.className = `${PREFIX$4}-open`;
 				button.textContent = chat.replay ? "채팅 다시보기" : "실시간 채팅";
 				button.addEventListener("click", () => {
 					if (!closePanel) closePanel = openPanel(chat, button.textContent, close);
 				});
 			}
-			button.classList.toggle(`${PREFIX$3}-dark`, isDarkPage());
+			button.classList.toggle(`${PREFIX$4}-dark`, isDarkPage());
 			if (info.nextElementSibling !== button) info.after(button);
 		};
 		const askForChat = async () => {
@@ -1260,7 +1371,7 @@
 			controller.abort();
 			observer.disconnect();
 			reset();
-			removeStyles$2();
+			removeStyles$3();
 		};
 	}
 	var mobile_chat_default = {
@@ -1329,7 +1440,7 @@
 			}
 		};
 	}
-	var PREFIX$2 = "tubekit-mobile-comment-extras";
+	var PREFIX$3 = "tubekit-mobile-comment-extras";
 	var HEIGHT = 128;
 	var MAX_WIDTH = 228;
 	function sizeOf(ratio) {
@@ -1342,7 +1453,7 @@
 	function createGif(gif, onError) {
 		const { width, height } = sizeOf(gif.ratio);
 		const image = document.createElement("img");
-		image.className = `${PREFIX$2}-gif`;
+		image.className = `${PREFIX$3}-gif`;
 		image.alt = gif.label;
 		image.width = width;
 		image.height = height;
@@ -1384,17 +1495,37 @@
 		const moved = topOf(reading) - before;
 		if (moved) scroller.scrollTop += moved;
 	}
-	var STYLE_ID$2 = `${PREFIX$2}-styles`;
-	var css$2 = `
-  .${MOBILE_COMMENT_GIF_NOTICE_CLASS}:has(+ .${PREFIX$2}-gif),
-  .${MOBILE_COMMENT_TEXT_CLASS}:has(+ .${PREFIX$2}-translated) { display: none; }
-  .${PREFIX$2}-gif {
+	function holdPlace(scroller, wanted, change) {
+		if (!scroller) {
+			change();
+			return;
+		}
+		const view = scroller.getBoundingClientRect();
+		const shows = (node) => {
+			const { top, bottom, height } = node.getBoundingClientRect();
+			return height > 0 && bottom > view.top && top < view.bottom;
+		};
+		const topOf = (node) => node.getBoundingClientRect().top;
+		const reading = wanted?.isConnected && shows(wanted) ? wanted : findMobileCommentItems().filter(shows).reduce((first, item) => !first || topOf(item) < topOf(first) ? item : first, null);
+		const before = reading && topOf(reading);
+		const browserAnchor = scroller.style.overflowAnchor;
+		scroller.style.overflowAnchor = "none";
+		change();
+		const moved = reading?.getClientRects().length ? topOf(reading) - before : 0;
+		if (moved) scroller.scrollTop += moved;
+		scroller.style.overflowAnchor = browserAnchor;
+	}
+	var STYLE_ID$3 = `${PREFIX$3}-styles`;
+	var css$3 = `
+  .${MOBILE_COMMENT_GIF_NOTICE_CLASS}:has(+ .${PREFIX$3}-gif),
+  .${MOBILE_COMMENT_TEXT_CLASS}:has(+ .${PREFIX$3}-translated) { display: none; }
+  .${PREFIX$3}-gif {
     display: block;
     margin: 8px 0;
     border-radius: 8px;
     object-fit: cover;
   }
-  .${PREFIX$2}-translate {
+  .${PREFIX$3}-translate {
     display: block;
     margin: 0 0 -4px;
     padding: 6px 16px 6px 0;
@@ -1406,8 +1537,8 @@
     text-align: left;
   }
 `;
-	var addStyles$2 = () => addStyle(STYLE_ID$2, css$2);
-	var removeStyles$1 = () => removeStyle(STYLE_ID$2);
+	var addStyles$3 = () => addStyle(STYLE_ID$3, css$3);
+	var removeStyles$2 = () => removeStyle(STYLE_ID$3);
 	var LOADING_LABEL = "번역 중...";
 	var ORIGINAL_LABEL = "원본 보기(Google 번역 제공)";
 	function createLink(text, { url, command }) {
@@ -1427,7 +1558,7 @@
 	}
 	function createText({ text, links }) {
 		const body = document.createElement("p");
-		body.className = `${MOBILE_COMMENT_TEXT_CLASS} ${PREFIX$2}-translated`;
+		body.className = `${MOBILE_COMMENT_TEXT_CLASS} ${PREFIX$3}-translated`;
 		let at = 0;
 		for (const link of links) {
 			if (link.start < at) continue;
@@ -1444,7 +1575,7 @@
 		let removed = false;
 		const button = document.createElement("button");
 		button.type = "button";
-		button.className = `${PREFIX$2}-translate`;
+		button.className = `${PREFIX$3}-translate`;
 		const showLabel = () => {
 			button.textContent = loading ? LOADING_LABEL : translated ? ORIGINAL_LABEL : translation.label;
 		};
@@ -1496,7 +1627,7 @@
 			}
 		};
 	}
-	var FOLLOW_FOR = 1e3;
+	var FOLLOW_FOR$1 = 1e3;
 	var RETRY_DELAYS = [300, 1500];
 	async function requestWithRetries(token, signal) {
 		for (const delay of [...RETRY_DELAYS, null]) {
@@ -1609,7 +1740,7 @@
 			frame = 0;
 			const comments = findMobileComments();
 			if (!comments) return;
-			addStyles$2();
+			addStyles$3();
 			requestUpcoming();
 			const items = findMobileCommentItems();
 			const read = items.map(readMobileComment);
@@ -1620,7 +1751,7 @@
 			else gaps.settle(shown);
 		};
 		const follow = () => {
-			followUntil = performance.now() + FOLLOW_FOR;
+			followUntil = performance.now() + FOLLOW_FOR$1;
 			frame ||= requestAnimationFrame(update);
 		};
 		document.addEventListener("click", (event) => {
@@ -1643,6 +1774,518 @@
 			},
 			stop() {
 				listening.abort();
+				reset();
+				removeStyles$2();
+			}
+		};
+	}
+	var PREFIX$2 = `${PREFIX$3}-replies`;
+	var MESSAGE_KEY = PREFIX$2;
+	var READY = "ready";
+	function startInBlankPage() {
+		const controller = new AbortController();
+		const { signal } = controller;
+		const tell = (message) => window.parent.postMessage({ [MESSAGE_KEY]: message }, MOBILE_ORIGIN);
+		window.addEventListener("message", async (event) => {
+			if (event.origin !== "https://m.youtube.com" || event.source !== window.parent) return;
+			const videoId = event.data?.[MESSAGE_KEY]?.videoId;
+			if (!videoId) return;
+			const setup = await readDesktopSetup(videoId, signal).catch(() => null);
+			if (!signal.aborted) tell({ setup });
+		}, { signal });
+		tell(READY);
+		return () => controller.abort();
+	}
+	var GIVE_UP$1 = 1e4;
+	function askBlankPage(videoId, signal) {
+		return new Promise((resolve) => {
+			const page = document.createElement("iframe");
+			const own = new AbortController();
+			const finish = (setup) => {
+				clearTimeout(timer);
+				own.abort();
+				page.remove();
+				resolve(setup);
+			};
+			const timer = setTimeout(finish, GIVE_UP$1, null);
+			signal.addEventListener("abort", () => finish(null), { signal: own.signal });
+			window.addEventListener("message", (event) => {
+				if (event.origin !== "https://www.youtube.com" || event.source !== page.contentWindow) return;
+				const message = event.data?.[MESSAGE_KEY];
+				if (message === "ready") page.contentWindow.postMessage({ [MESSAGE_KEY]: { videoId } }, DESKTOP_ORIGIN);
+				else if (message) finish(typeof message.setup === "string" ? message.setup : null);
+			}, { signal: own.signal });
+			page.hidden = true;
+			page.src = DESKTOP_BLANK_ADDRESS;
+			document.body.append(page);
+		});
+	}
+	function createDesktopSetup(signal) {
+		let asked = null;
+		return {
+			asked: () => Boolean(asked),
+			get(videoId) {
+				asked ??= askBlankPage(videoId, signal);
+				return asked;
+			},
+			forget() {
+				asked = null;
+			}
+		};
+	}
+	var byTime = (a, b) => a < b ? -1 : 1;
+	function ancestors(parents, id) {
+		const line = [];
+		for (let at = parents.get(id) ?? null; at && !line.includes(at); at = parents.get(at) ?? null) line.unshift(at);
+		return line;
+	}
+	function repliesUnder(parents, root) {
+		return [...parents.keys()].filter((id) => ancestors(parents, id).includes(root)).sort(byTime);
+	}
+	function arrange({ shown, parents, hasMore, hasRest }) {
+		const visible = new Set(shown);
+		const groups = new Map();
+		for (const id of [...shown].sort(byTime)) {
+			const line = ancestors(parents, id).filter((at) => visible.has(at));
+			const parent = line[1] ?? line.at(-1) ?? null;
+			groups.set(parent, [...groups.get(parent) ?? [], id]);
+		}
+		const spots = [];
+		const visit = (parent, depth, lines) => {
+			const entries = (groups.get(parent) ?? []).map((id) => ({
+				kind: "reply",
+				id
+			}));
+			if (parent ? hasMore(parent) : hasRest) entries.push({
+				kind: "more",
+				id: parent
+			});
+			for (const [index, entry] of entries.entries()) {
+				const last = index === entries.length - 1;
+				const spot = {
+					...entry,
+					depth,
+					last,
+					lines,
+					parent: false
+				};
+				spots.push(spot);
+				if (entry.kind === "more" || depth === 2) continue;
+				const before = spots.length;
+				visit(entry.id, depth + 1, [...lines, !last]);
+				spot.parent = spots.length > before;
+			}
+		};
+		visit(null, 0, []);
+		return spots;
+	}
+	var LINE_CLASS = `${PREFIX$2}-line`;
+	var ICON_SIZE = 26;
+	var ICON_CENTER = ICON_SIZE / 2;
+	var COMMENT_LINE = -26;
+	var GAP$1 = 2;
+	var column = (level, depth) => (level ? (level - 1) * 22 + ICON_CENTER : COMMENT_LINE) - depth * 22;
+	function iconTop(node) {
+		const icon = findMobileCommentIcon(node)?.getBoundingClientRect();
+		return icon?.height ? icon.top - node.getBoundingClientRect().top : 5;
+	}
+	function eraseLines(node) {
+		for (const line of node.querySelectorAll(`:scope > .${LINE_CLASS}`)) line.remove();
+	}
+	function drawLine(node, style) {
+		const line = document.createElement("span");
+		line.className = LINE_CLASS;
+		Object.assign(line.style, style);
+		node.append(line);
+	}
+	function drawLines(spots) {
+		const tops = spots.map(({ node }) => iconTop(node));
+		for (const [index, { node, depth, last, lines, parent }] of spots.entries()) {
+			eraseLines(node);
+			const down = (left, top = 0) => drawLine(node, {
+				left: `${left}px`,
+				top: `${top}px`,
+				bottom: "0px",
+				borderLeftWidth: "1.5px"
+			});
+			for (const [level, goesOn] of lines.entries()) if (goesOn) down(column(level, depth));
+			const left = column(depth, depth);
+			drawLine(node, {
+				left: `${left}px`,
+				top: "0px",
+				width: `${-left - GAP$1}px`,
+				height: `${tops[index] + ICON_CENTER}px`,
+				borderLeftWidth: "1.5px",
+				borderBottomWidth: "1.5px",
+				borderBottomLeftRadius: "10px"
+			});
+			if (!last) down(left);
+			if (parent) down(ICON_CENTER, tops[index] + ICON_SIZE + GAP$1);
+		}
+	}
+	var LIST_CLASS = `${PREFIX$2}-list`;
+	var HIDDEN_CLASS = `${PREFIX$2}-hidden`;
+	var BATCH$1 = 10;
+	var SEARCH_BATCH = 200;
+	var MAX_SEARCHES = 3;
+	var GIVE_UP = 1e4;
+	var NEXT_SEARCH_DELAY = 100;
+	var REST = null;
+	var AT_END = "100000";
+	var isVisible = (node) => node.getClientRects().length > 0;
+	function lowest(nodes) {
+		const top = (node) => node.getBoundingClientRect().top;
+		return nodes.filter(isVisible).reduce((low, node) => !low || top(node) > top(low) ? node : low, null);
+	}
+	function createReplyList(box, thread, { onChange }) {
+		const seen = new Set();
+		const held = new Set();
+		const buttons = new Map();
+		let first = null;
+		let parents = null;
+		let search = null;
+		let anchor = null;
+		let drawn = "";
+		const stopSearch = () => {
+			clearTimeout(search?.timer);
+			clearTimeout(search?.next);
+			search = null;
+		};
+		const endSearch = () => {
+			stopSearch();
+			onChange();
+		};
+		const release = (ids) => {
+			const next = ids.filter((id) => held.has(id)).slice(0, BATCH$1);
+			for (const id of next) held.delete(id);
+			return next.length > 0;
+		};
+		const askSearchBatch = () => {
+			search.tries += 1;
+			if (search.tries > MAX_SEARCHES || !pressMobileReplies(box, SEARCH_BATCH)) endSearch();
+		};
+		const openConversation = (root) => {
+			if (search) return;
+			if (release(repliesUnder(parents, root))) {
+				onChange();
+				return;
+			}
+			search = {
+				root,
+				tries: 0,
+				next: 0,
+				timer: setTimeout(endSearch, GIVE_UP)
+			};
+			onChange();
+			askSearchBatch();
+		};
+		const openRest = () => {
+			anchor = lowest(readMobileReplies(box).items);
+			release([...held].sort(byTime));
+			onChange();
+		};
+		const buttonFor = (id) => {
+			let holder = buttons.get(id);
+			if (!holder) {
+				holder = document.createElement("div");
+				holder.className = `${PREFIX$2}-more`;
+				const button = document.createElement("button");
+				button.type = "button";
+				button.addEventListener("click", (event) => {
+					event.stopPropagation();
+					if (id === REST) openRest();
+					else openConversation(id);
+				});
+				holder.append(button);
+				buttons.set(id, holder);
+			}
+			const label = search && search.root === id ? "불러오는 중..." : "답글 더보기";
+			if (holder.firstChild.textContent !== label) holder.firstChild.textContent = label;
+			if (holder.parentNode !== box) box.append(holder);
+			return holder;
+		};
+		const takeNew = (present) => {
+			const fresh = [...present.keys()].filter((id) => !seen.has(id));
+			for (const id of fresh) seen.add(id);
+			if (!search || !fresh.length) return;
+			for (const id of fresh) held.add(id);
+			if (release(repliesUnder(parents, search.root))) endSearch();
+			else search.next = setTimeout(askSearchBatch, NEXT_SEARCH_DELAY);
+		};
+		const draw = (present, more) => {
+			const newest = [...present.keys()].sort(byTime).at(-1);
+			const waits = (id) => held.has(id) || Boolean(more) && !present.has(id) && id > newest;
+			const plan = arrange({
+				shown: [...present.keys()].filter((id) => !held.has(id)),
+				parents,
+				hasMore: (id) => repliesUnder(parents, id).some(waits),
+				hasRest: !search && (held.size > 0 || Boolean(more))
+			});
+			const usesNative = (spot) => spot.kind === "more" && spot.id === REST && !held.size;
+			const wanted = new Set(plan.filter((spot) => spot.kind === "more" && !usesNative(spot)).map((spot) => spot.id));
+			for (const [id, holder] of buttons) {
+				if (wanted.has(id)) continue;
+				holder.remove();
+				buttons.delete(id);
+			}
+			const spots = plan.map((spot) => ({
+				...spot,
+				node: spot.kind === "reply" ? present.get(spot.id) : usesNative(spot) ? more : buttonFor(spot.id)
+			}));
+			box.classList.add(LIST_CLASS);
+			for (const [id, item] of present) item.classList.toggle(HIDDEN_CLASS, held.has(id));
+			if (more) {
+				more.classList.toggle(HIDDEN_CLASS, Boolean(search) || held.size > 0);
+				more.style.order = AT_END;
+			}
+			for (const [index, { node, depth }] of spots.entries()) {
+				node.style.order = String(index + 1);
+				node.style.marginLeft = `${depth * 22}px`;
+			}
+			drawLines(spots);
+		};
+		return {
+			thread,
+			searching: () => Boolean(search),
+			firstCursor: () => first,
+			remember(cursor) {
+				first ??= cursor;
+			},
+			anchorToEnd() {
+				anchor = lowest(readMobileReplies(box).items);
+			},
+			update(nextParents, scroller, settling) {
+				parents = nextParents;
+				const { items, more } = readMobileReplies(box);
+				const present = new Map();
+				for (const item of items) {
+					const id = mobileCommentId(item);
+					if (id) present.set(id, item);
+					else {
+						item.classList.toggle(HIDDEN_CLASS, settling);
+						item.style.order = AT_END;
+					}
+				}
+				if (!present.size || settling && present.size < items.length) return [];
+				takeNew(present);
+				const state = [
+					[...present.keys()],
+					[...held],
+					parents.size,
+					search?.root,
+					Boolean(more)
+				].join("|");
+				if (state !== drawn) {
+					drawn = state;
+					holdPlace(scroller, anchor, () => draw(present, more));
+					anchor = null;
+				}
+				return [...present.keys()];
+			},
+			remove() {
+				stopSearch();
+				for (const holder of buttons.values()) holder.remove();
+				buttons.clear();
+				box.classList.remove(LIST_CLASS);
+				const { items, more } = readMobileReplies(box);
+				for (const node of more ? [...items, more] : items) {
+					eraseLines(node);
+					node.classList.remove(HIDDEN_CLASS);
+					node.style.order = "";
+					node.style.marginLeft = "";
+				}
+			}
+		};
+	}
+	var MAX_PAGES = 4;
+	function createRelations({ setup, onChange }) {
+		const threads = new Map();
+		let requests = new AbortController();
+		const request = async (token, videoId, signal) => {
+			for (const again of [false, true]) {
+				if (again) setup.forget();
+				const value = await setup.get(videoId);
+				if (signal.aborted) return null;
+				if (!value) continue;
+				for (const loggedIn of [false, true]) {
+					const answer = await requestReplyParents(token, value, {
+						loggedIn,
+						signal
+					}).catch(() => null);
+					if (answer || signal.aborted) return answer;
+				}
+			}
+			return null;
+		};
+		const load = async (thread, token) => {
+			const { signal } = requests;
+			thread.busy = true;
+			const answer = await request(token, thread.videoId, signal);
+			if (signal.aborted) return;
+			thread.busy = false;
+			if (answer) {
+				thread.parents ??= new Map();
+				for (const [id, parent] of answer.parents) thread.parents.set(id, parent);
+				thread.next = answer.next;
+				thread.pages += 1;
+			} else {
+				thread.next = null;
+				thread.failed = true;
+			}
+			onChange();
+		};
+		return {
+			parents: (id) => threads.get(id)?.parents ?? null,
+			ask(id, token, videoId, { retry = false } = {}) {
+				const known = threads.get(id);
+				if (known && (known.parents || known.busy || !retry)) return;
+				const thread = {
+					token,
+					videoId,
+					parents: null,
+					next: null,
+					busy: false,
+					failed: false,
+					pages: 0,
+					unknown: new Set()
+				};
+				threads.set(id, thread);
+				load(thread, token);
+			},
+			find(id, replies) {
+				const thread = threads.get(id);
+				if (!thread?.parents || thread.busy || thread.failed) return;
+				const missing = replies.filter((reply) => !thread.parents.has(reply));
+				if (!missing.length) return;
+				if (thread.next && thread.pages < MAX_PAGES) {
+					load(thread, thread.next);
+					return;
+				}
+				const fresh = missing.filter((reply) => !thread.unknown.has(reply));
+				if (!fresh.length) return;
+				for (const reply of fresh) thread.unknown.add(reply);
+				load(thread, thread.token);
+			},
+			clear() {
+				requests.abort();
+				requests = new AbortController();
+				threads.clear();
+			}
+		};
+	}
+	var STYLE_ID$2 = `${PREFIX$2}-styles`;
+	var css$2 = `
+  .${PREFIX$2}-list { display: flex !important; flex-direction: column; }
+  .${PREFIX$2}-list > * { flex: none; position: relative; }
+  .${PREFIX$2}-list > .${PREFIX$2}-hidden { display: none !important; }
+  .${PREFIX$2}-line {
+    position: absolute;
+    box-sizing: border-box;
+    border: 0 solid rgba(128, 128, 128, 0.4);
+    pointer-events: none;
+  }
+  .${PREFIX$2}-more > button {
+    display: block;
+    padding: 8px 16px 8px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: 500 14px/20px Roboto, Arial, sans-serif;
+  }
+`;
+	var addStyles$2 = () => addStyle(STYLE_ID$2, css$2);
+	var removeStyles$1 = () => removeStyle(STYLE_ID$2);
+	var FOLLOW_FOR = 1e3;
+	var SETTLE_MARGIN = 50;
+	var BATCH = 10;
+	function createReplies() {
+		const controller = new AbortController();
+		const { signal } = controller;
+		const setup = createDesktopSetup(signal);
+		const relations = createRelations({
+			setup,
+			onChange: () => follow()
+		});
+		const lists = new Map();
+		let scroller = null;
+		let frame = 0;
+		let followUntil = 0;
+		const listOf = (box) => {
+			const thread = mobileRepliesThread(box);
+			if (!thread) return null;
+			const known = lists.get(box);
+			if (known?.thread === thread) return known;
+			known?.remove();
+			const list = createReplyList(box, thread, { onChange: () => follow() });
+			lists.set(box, list);
+			return list;
+		};
+		const updateBox = (box) => {
+			const list = listOf(box);
+			if (!list) return;
+			const { items, cursor } = readMobileReplies(box);
+			if (cursor) list.remember(cursor.token);
+			if (!items.length || !list.firstCursor()) return;
+			relations.ask(list.thread, list.firstCursor(), videoPageId());
+			const parents = relations.parents(list.thread);
+			if (!parents) return;
+			const settling = performance.now() < followUntil - SETTLE_MARGIN;
+			relations.find(list.thread, list.update(parents, scroller, settling));
+		};
+		const updateAll = () => {
+			const boxes = findMobileReplyBoxes();
+			for (const [box, list] of lists) {
+				if (box.isConnected) continue;
+				list.remove();
+				lists.delete(box);
+			}
+			if (!boxes.length) return;
+			addStyles$2();
+			if (!setup.asked()) setup.get(videoPageId());
+			for (const box of boxes) updateBox(box);
+		};
+		const run = () => {
+			frame = 0;
+			updateAll();
+			if (performance.now() < followUntil) frame = requestAnimationFrame(run);
+		};
+		function follow() {
+			followUntil = performance.now() + FOLLOW_FOR;
+			frame ||= requestAnimationFrame(run);
+		}
+		window.addEventListener("click", (event) => {
+			const pressed = videoPageId() && pressedMobileReplies(event);
+			const list = pressed && listOf(pressed.box);
+			if (!list) return;
+			list.remember(pressed.cursor.token);
+			if (!readMobileReplies(pressed.box).items.length) relations.ask(list.thread, list.firstCursor(), videoPageId(), { retry: true });
+			else if (relations.parents(list.thread) && !list.searching()) {
+				pressed.resize(BATCH);
+				list.anchorToEnd();
+			}
+			follow();
+		}, {
+			capture: true,
+			signal
+		});
+		const reset = () => {
+			cancelAnimationFrame(frame);
+			frame = 0;
+			for (const list of lists.values()) list.remove();
+			lists.clear();
+			relations.clear();
+			scroller = null;
+		};
+		return {
+			reset,
+			update({ comments, touched }) {
+				scroller = comments?.scroller ?? null;
+				if (!touched) return;
+				follow();
+				updateAll();
+			},
+			stop() {
+				controller.abort();
 				reset();
 				removeStyles$1();
 			}
@@ -1991,11 +2634,16 @@
 	function start$2() {
 		if (!isMobileSite()) return () => {};
 		const attachments = createAttachments();
-		return watchComments([createSort({ onReload: attachments.reload }), attachments]);
+		return watchComments([
+			createSort({ onReload: attachments.reload }),
+			attachments,
+			createReplies()
+		]);
 	}
 	var mobile_comment_extras_default = {
 		id: "mobile-comment-extras",
-		start: start$2
+		start: start$2,
+		startInBlankPage
 	};
 	var SCRIPT_ID = "tubekit";
 	function createBorrowedRegion({ pane, root, find, markerName, fallbackHome, yieldsToYouTubeMoves = false }) {
@@ -3634,5 +4282,6 @@
 	}
 	var framed = inFrame();
 	for (const feature of features_default) if (isChatPage()) feature.startInChat?.();
+	else if (framed && isDesktopBlankPage()) feature.startInBlankPage?.();
 	else if (!framed || feature.frames) feature.start();
 })();

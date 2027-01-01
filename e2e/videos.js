@@ -5,6 +5,7 @@ export const VIDEOS = {
   liveNow: '1k5dM9-_DyA',
   shorts: 'TmpONcnogQI',
   gifComments: '9kWvsMCzyCU',
+  replies: 'dQw4w9WgXcQ',
 };
 
 export const TAGS = {

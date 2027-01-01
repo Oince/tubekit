@@ -428,6 +428,9 @@ export function supportsVideoPreviewAnchoring() {
 
 export const DESKTOP_ORIGIN = 'https://www.youtube.com';
 export const MOBILE_ORIGIN = 'https://m.youtube.com';
+const BLANK_PATH = '/robots.txt';
+export const DESKTOP_BLANK_ADDRESS = `${DESKTOP_ORIGIN}${BLANK_PATH}`;
+const DESKTOP_SETUP_PATTERN = /"appInstallData":"([^"]+)"/;
 const MOBILE_VIDEO_INFO_SELECTOR = 'ytm-slim-video-metadata-section-renderer';
 export const MOBILE_BELOW_PLAYER_SELECTOR = '.watch-below-the-player';
 const MOBILE_PLAYER_AREA_SELECTOR = '#player-container-id';
@@ -458,6 +461,14 @@ export const MOBILE_LINK_CLASS = 'ytAttributedStringLink ytAttributedStringLinkC
 export const MOBILE_COMMENT_TEXT_CLASS = 'YtmCommentRendererText';
 export const MOBILE_COMMENT_GIF_NOTICE_CLASS = 'YtmCommentRendererUnsupportedText';
 const MOBILE_COMMENT_DETAILS_CLASS = 'YtmCommentRendererDetails';
+const MOBILE_COMMENT_ICON_SELECTOR = '.YtmCommentRendererIconContainer';
+const MOBILE_REPLIES_SELECTOR = `${MOBILE_COMMENTS_SELECTOR} ytm-comment-replies-renderer`;
+const MOBILE_REPLY_NAME = 'ytm-comment-renderer';
+const MOBILE_REPLIES_CURSOR_NAME = 'ytm-continuation-item-renderer';
+const REPLY_PARENTS_REQUEST = `${NEXT_ADDRESS}?prettyPrint=false&fields=onResponseReceivedEndpoints`;
+const REPLIES_OPTIONS_FIELD = 3;
+const REPLIES_SIZE_FIELD = 9;
+const REPLY_PARENTS_SIZE = 500;
 
 export function findMobileVideoInfo() {
   return document.querySelector(MOBILE_VIDEO_INFO_SELECTOR);
@@ -501,10 +512,11 @@ export function canRequestChat() {
   return Boolean(window.ytcfg?.get?.('INNERTUBE_CLIENT_VERSION'));
 }
 
-async function askDesktop(address, body, { client, signal } = {}) {
+async function askDesktop(address, body, { client, signal, anonymous = false } = {}) {
   const response = await fetch(address, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...await loginHeaders() },
+    credentials: anonymous ? 'omit' : 'same-origin',
+    headers: { 'content-type': 'application/json', ...anonymous ? {} : await loginHeaders() },
     body: JSON.stringify({
       context: { client: { clientName: 'WEB', clientVersion: window.ytcfg.get('INNERTUBE_CLIENT_VERSION'), ...client } },
       ...body,
@@ -619,6 +631,18 @@ function rewriteField(bytes, number, rewrite) {
   });
   if (!found) throw new Error(`the token has no field ${number}`);
   return result;
+}
+
+function resizeReplies(token, size) {
+  const resize = options => {
+    const fields = readFields(options);
+    const field = fields.find(({ number }) => number === REPLIES_SIZE_FIELD);
+    if (!field) throw new Error('the token has no size');
+    field.bytes = [...writeNumber(REPLIES_SIZE_FIELD * 8), ...writeNumber(size)];
+    return fields.flatMap(({ bytes }) => bytes);
+  };
+  return encodeToken(rewriteField(decodeToken(token), COMMENTS_REQUEST_FIELD,
+    request => rewriteField(request, REPLIES_OPTIONS_FIELD, resize)));
 }
 
 function sortByNewest(options) {
@@ -780,4 +804,91 @@ export async function requestCommentTranslation(action) {
     command: onTap?.innertubeCommand,
   })).filter(link => link.url && link.end > link.start).sort((a, b) => a.start - b.start);
   return { text: translated.content, links };
+}
+
+export function isDesktopBlankPage() {
+  return location.origin === DESKTOP_ORIGIN && location.pathname === BLANK_PATH;
+}
+
+export async function readDesktopSetup(videoId, signal) {
+  const response = await fetch(`/live_chat?v=${encodeURIComponent(videoId)}`, { credentials: 'omit', signal });
+  return DESKTOP_SETUP_PATTERN.exec(await response.text())?.[1] ?? null;
+}
+
+export function mobileCommentId(item) {
+  const id = item.data?.commentId;
+  return typeof id === 'string' ? id : null;
+}
+
+export function findMobileCommentIcon(item) {
+  return item.querySelector(MOBILE_COMMENT_ICON_SELECTOR);
+}
+
+export function findMobileReplyBoxes() {
+  return [...document.querySelectorAll(MOBILE_REPLIES_SELECTOR)];
+}
+
+export function mobileRepliesThread(box) {
+  const comment = box.closest(MOBILE_COMMENT_SELECTOR)?.querySelector(MOBILE_REPLY_NAME);
+  const id = comment && mobileCommentId(comment);
+  return id ? threadOf(id) : null;
+}
+
+function repliesCursor(holder) {
+  const command = holder?.data?.button?.buttonRenderer?.command?.continuationCommand;
+  return typeof command?.token === 'string' ? command : null;
+}
+
+export function readMobileReplies(box) {
+  const children = [...box.children];
+  const more = children.find(child => child.localName === MOBILE_REPLIES_CURSOR_NAME) ?? null;
+  return { items: children.filter(child => child.localName === MOBILE_REPLY_NAME), more, cursor: repliesCursor(more) };
+}
+
+function resizeCursor(cursor, size) {
+  try {
+    cursor.token = resizeReplies(cursor.token, size);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function pressMobileReplies(box, size) {
+  const { more, cursor } = readMobileReplies(box);
+  const button = more?.querySelector('button');
+  if (!button || !cursor || !resizeCursor(cursor, size)) return false;
+  button.click();
+  return true;
+}
+
+export function pressedMobileReplies(event) {
+  const holder = event.target.closest?.(MOBILE_COMMENTS_CURSOR_SELECTOR);
+  const box = holder?.closest(MOBILE_REPLIES_SELECTOR);
+  const cursor = repliesCursor(holder);
+  return box && cursor ? { box, cursor, resize: size => resizeCursor(cursor, size) } : null;
+}
+
+export async function requestReplyParents(token, setup, { loggedIn, signal }) {
+  const data = await askDesktop(REPLY_PARENTS_REQUEST, { continuation: resizeReplies(token, REPLY_PARENTS_SIZE) }, {
+    client: { ...commentsClient(), configInfo: { appInstallData: setup } },
+    anonymous: !loggedIn,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(COMMENTS_TIMEOUT)]),
+  });
+  const items = (data.onResponseReceivedEndpoints ?? [])
+    .flatMap(part => (part.appendContinuationItemsAction ?? part.reloadContinuationItemsCommand)?.continuationItems ?? []);
+  const parents = new Map();
+  const walk = (list, parent) => {
+    for (const item of list ?? []) {
+      const thread = item.commentThreadRenderer;
+      const id = thread?.commentViewModel?.commentViewModel?.commentId;
+      if (!id) continue;
+      parents.set(id, parent);
+      walk(thread.replies?.commentRepliesRenderer?.subThreads, id);
+    }
+  };
+  walk(items, null);
+  if (!parents.size) return null;
+  const last = items.find(item => item.continuationItemRenderer);
+  return { parents, next: findInside(last, 'continuationCommand')?.token ?? null };
 }

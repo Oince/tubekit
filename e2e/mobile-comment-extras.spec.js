@@ -37,6 +37,17 @@ async function pick(page, label) {
 const NOTICE = `${PANEL} .YtmCommentRendererUnsupportedText`;
 const GIF = `${PANEL} .tubekit-mobile-comment-extras-gif`;
 
+const REPLIES = `${PANEL} ytm-comment-replies-renderer`;
+const NESTED = '.tubekit-mobile-comment-extras-replies-list > ytm-comment-renderer:not([style*="margin-left: 0px"])';
+const CONVERSATION_MORE = '.tubekit-mobile-comment-extras-replies-more button';
+
+function inPlannedOrder(list) {
+  const shown = [...list.children].filter(node => node.getClientRects().length > 0);
+  const top = node => node.getBoundingClientRect().top;
+  const planned = shown.toSorted((a, b) => a.style.order - b.style.order);
+  return planned.every((node, index) => index === 0 || top(node) > top(planned[index - 1]));
+}
+
 function openVideo(page, videoId) {
   return openMobileVideo(page, videoId, page.locator(ENTRY).filter({ visible: true }).first());
 }
@@ -54,6 +65,25 @@ test.describe('mobile comment extras on iPhone', { tag: TAGS.iphone }, () => {
     await shot('mobile-comment-extras-3-gif');
     await page.locator(COMMENT).last().scrollIntoViewIfNeeded();
     await expect.poll(() => page.locator(GIF).count(), LOADED).toBeGreaterThan(count);
+  });
+
+  test('replies are kept together by conversation and a conversation opens in place', async ({ page, shot }) => {
+    await openVideo(page, VIDEOS.replies);
+    await openComments(page);
+    const boxes = page.locator(REPLIES);
+    const more = page.locator(CONVERSATION_MORE).filter({ visible: true }).first();
+    for (let index = 0; index < 5 && !(await more.count()); index++) {
+      await boxes.nth(index).locator('button').first().tap();
+      await expect(boxes.nth(index)).toHaveClass(/tubekit-mobile-comment-extras-replies-list/, LOADED);
+    }
+    const nested = page.locator(NESTED).filter({ visible: true });
+    const count = await nested.count();
+    await more.tap();
+    await expect.poll(() => nested.count(), LOADED).toBeGreaterThan(count);
+    const list = page.locator(REPLIES).filter({ has: page.locator(CONVERSATION_MORE) }).or(page.locator(REPLIES).filter({ has: nested })).first();
+    expect(await list.evaluate(inPlannedOrder)).toBe(true);
+    await nested.first().scrollIntoViewIfNeeded();
+    await shot('mobile-comment-extras-4-replies');
   });
 
   test('comments switch to newest, load more, stay newest after reopening and go back to popular', async ({ page, shot }) => {
