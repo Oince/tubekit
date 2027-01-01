@@ -470,6 +470,55 @@ test.each([
   expect(sent).toStrictEqual([]);
 });
 
+function place(node, top, height = 100) {
+  node.getBoundingClientRect = () => ({ top: top(), bottom: top() + height, height });
+  node.getClientRects = () => [node.getBoundingClientRect()];
+}
+
+function arrangeApart({ above, reading, below }, scroller, grown) {
+  scroller.scrollTop = 300;
+  place(scroller, () => 0, 500);
+  place(above, () => -200);
+  place(reading, () => 8 + 300 - scroller.scrollTop);
+  place(below, () => 108 + grown() + 300 - scroller.scrollTop);
+}
+
+test('a reply that grows stays in place although YouTube keeps a later one before it', async () => {
+  await watchPage();
+  let arrive;
+  extras.first = new Promise(resolve => { arrive = resolve; });
+  openComments();
+  cursor('first');
+  const [above, below, reading] = ['one', 'three', 'two'].map(id => show({ id }));
+  await advance(2000);
+  const scroller = document.querySelector('.engagement-panel-content-wrapper');
+  arrangeApart({ above, reading, below }, scroller, () => (button(reading) ? 32 : 0));
+  arrive(answer([{ id: 'two' }]));
+  await advance(40);
+  expect(button(reading)).not.toBe(null);
+  expect(scroller.scrollTop).toBe(300);
+});
+
+test('translating leaves the scrolling to Tubekit while the text changes and then gives it back', async () => {
+  const { shown: [above, below, reading] } = await openWith([{ id: 'one' }, { id: 'three' }, { id: 'two' }]);
+  await advance(2000);
+  const scroller = document.querySelector('.engagement-panel-content-wrapper');
+  arrangeApart({ above, reading, below }, scroller, () => 0);
+  const anchors = [];
+  const original = reading.getBoundingClientRect;
+  reading.getBoundingClientRect = () => {
+    anchors.push([Boolean(translated(reading)), scroller.style.overflowAnchor]);
+    return original();
+  };
+  button(reading).click();
+  await advance(0);
+  expect(anchors.at(-1)).toStrictEqual([true, 'none']);
+  button(reading).click();
+  expect(anchors.at(-1)).toStrictEqual([false, 'none']);
+  expect(scroller.style.overflowAnchor).toBe('');
+  expect(scroller.scrollTop).toBe(300);
+});
+
 test('comments attached above keep the reading place', async () => {
   await watchPage();
   let arrive;
@@ -481,10 +530,9 @@ test('comments attached above keep the reading place', async () => {
   await advance(2000);
   const scroller = document.querySelector('.engagement-panel-content-wrapper');
   scroller.scrollTop = 300;
-  const rect = (top, height) => ({ top, bottom: top + height });
-  scroller.getBoundingClientRect = () => rect(0, 500);
-  items()[0].getBoundingClientRect = () => rect(-200, 100);
-  reading.getBoundingClientRect = () => rect(button(items()[0]) ? 40 : 8, 100);
+  place(scroller, () => 0, 500);
+  place(items()[0], () => -200);
+  place(reading, () => (button(items()[0]) ? 40 : 8));
   arrive(answer([{ id: 'one' }]));
   await advance(40);
   expect(scroller.scrollTop).toBe(332);

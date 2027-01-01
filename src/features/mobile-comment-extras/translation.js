@@ -33,7 +33,7 @@ function createText({ text, links }) {
   return body;
 }
 
-export function createTranslation(translation, source) {
+export function createTranslation(translation, source, changeInPlace) {
   let original = null;
   let translated = null;
   let loading = false;
@@ -63,15 +63,15 @@ export function createTranslation(translation, source) {
     loading = false;
     if (result) translation.result = { ...result, source };
     if (removed) return;
-    if (result) showTranslated();
+    if (result) changeInPlace(showTranslated);
     showLabel();
   };
 
   button.addEventListener('click', event => {
     event.stopPropagation();
     if (loading) return;
-    if (translated) showOriginal();
-    else if (translation.result?.source === source) showTranslated();
+    if (translated) changeInPlace(showOriginal);
+    else if (translation.result?.source === source) changeInPlace(showTranslated);
     else translate();
     showLabel();
   });

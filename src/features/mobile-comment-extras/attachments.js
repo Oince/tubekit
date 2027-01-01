@@ -1,7 +1,7 @@
 import { findMobileCommentItems, findMobileCommentParts, findMobileComments, mobileCommentsAnswer, pressedMobileCommentCursor, readMobileComment, requestCommentExtras, upcomingMobileCommentCursors, videoPageId } from '../../core/youtube.js';
 import { createGaps } from './gaps.js';
 import { createGif } from './gif.js';
-import { keepReadingPlace } from './reading-place.js';
+import { holdPlace, keepReadingPlace } from './reading-place.js';
 import { addStyles, removeStyles } from './styles.js';
 import { createTranslation } from './translation.js';
 
@@ -16,6 +16,8 @@ async function requestWithRetries(token, signal) {
     if (signal.aborted) return null;
   }
 }
+
+const changeInPlace = change => holdPlace(findMobileComments()?.scroller, null, change);
 
 export function createAttachments() {
   const gifs = new Map();
@@ -75,14 +77,14 @@ export function createAttachments() {
     attached.set(item, parts);
     if (gif && gifNotice) attachGif(parts, gif, gifNotice, beforeMove);
     if (translation && text && details) {
-      parts.translation ??= createTranslation(translation, comment.source);
+      parts.translation ??= createTranslation(translation, comment.source, changeInPlace);
       parts.translation.place({ text, details }, beforeMove);
     }
   };
 
   const attachAll = (scroller, items, comments) => {
     if (!attached.size && !gifs.size && !translations.size) return;
-    keepReadingPlace(scroller, items, beforeMove => {
+    keepReadingPlace(scroller, beforeMove => {
       const latest = mobileCommentsAnswer();
       if (latest !== answer) {
         if (attached.size) beforeMove();

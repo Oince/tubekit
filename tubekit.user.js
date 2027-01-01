@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Tubekit
 // @namespace    oince.tubekit
-// @version      0.12.4
+// @version      0.12.5
 // @author       Oince
 // @description  개인용 YouTube 편의 기능 모음.
 // @downloadURL  https://raw.githubusercontent.com/Oince/tubekit/main/tubekit.user.js
@@ -1472,45 +1472,34 @@
 			}
 		};
 	}
-	function browserKeepsPlace() {
-		return typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
-	}
-	function keepReadingPlace(scroller, items, change) {
-		let held = false;
-		let reading = null;
-		let before = 0;
-		const topOf = (item) => item.getBoundingClientRect().top;
-		change(() => {
-			if (held) return;
-			held = true;
-			if (browserKeepsPlace() || !scroller.scrollTop) return;
-			const top = topOf(scroller);
-			reading = items.find((item) => item.getBoundingClientRect().bottom > top);
-			if (reading) before = topOf(reading);
-		});
-		if (!reading) return;
-		const moved = topOf(reading) - before;
-		if (moved) scroller.scrollTop += moved;
-	}
-	function holdPlace(scroller, wanted, change) {
-		if (!scroller) {
-			change();
-			return;
-		}
+	var topOf = (node) => node.getBoundingClientRect().top;
+	function hold(scroller, wanted) {
 		const view = scroller.getBoundingClientRect();
 		const shows = (node) => {
 			const { top, bottom, height } = node.getBoundingClientRect();
 			return height > 0 && bottom > view.top && top < view.bottom;
 		};
-		const topOf = (node) => node.getBoundingClientRect().top;
 		const reading = wanted?.isConnected && shows(wanted) ? wanted : findMobileCommentItems().filter(shows).reduce((first, item) => !first || topOf(item) < topOf(first) ? item : first, null);
 		const before = reading && topOf(reading);
 		const browserAnchor = scroller.style.overflowAnchor;
 		scroller.style.overflowAnchor = "none";
+		return () => {
+			const moved = reading?.getClientRects().length ? topOf(reading) - before : 0;
+			if (moved) scroller.scrollTop += moved;
+			scroller.style.overflowAnchor = browserAnchor;
+		};
+	}
+	function keepReadingPlace(scroller, change) {
+		let release = null;
+		change(() => {
+			if (scroller.scrollTop) release ??= hold(scroller, null);
+		});
+		release?.();
+	}
+	function holdPlace(scroller, wanted, change) {
+		const release = scroller && hold(scroller, wanted);
 		change();
-		const moved = reading?.getClientRects().length ? topOf(reading) - before : 0;
-		if (moved) scroller.scrollTop += moved;
-		scroller.style.overflowAnchor = browserAnchor;
+		release?.();
 	}
 	var STYLE_ID$3 = `${PREFIX$3}-styles`;
 	var css$3 = `
@@ -1565,7 +1554,7 @@
 		body.append(text.slice(at));
 		return body;
 	}
-	function createTranslation(translation, source) {
+	function createTranslation(translation, source, changeInPlace) {
 		let original = null;
 		let translated = null;
 		let loading = false;
@@ -1593,14 +1582,14 @@
 				source
 			};
 			if (removed) return;
-			if (result) showTranslated();
+			if (result) changeInPlace(showTranslated);
 			showLabel();
 		};
 		button.addEventListener("click", (event) => {
 			event.stopPropagation();
 			if (loading) return;
-			if (translated) showOriginal();
-			else if (translation.result?.source === source) showTranslated();
+			if (translated) changeInPlace(showOriginal);
+			else if (translation.result?.source === source) changeInPlace(showTranslated);
 			else translate();
 			showLabel();
 		});
@@ -1634,6 +1623,7 @@
 			if (signal.aborted) return null;
 		}
 	}
+	var changeInPlace = (change) => holdPlace(findMobileComments()?.scroller, null, change);
 	function createAttachments() {
 		const gifs = new Map();
 		const translations = new Map();
@@ -1690,7 +1680,7 @@
 			attached.set(item, parts);
 			if (gif && gifNotice) attachGif(parts, gif, gifNotice, beforeMove);
 			if (translation && text && details) {
-				parts.translation ??= createTranslation(translation, comment.source);
+				parts.translation ??= createTranslation(translation, comment.source, changeInPlace);
 				parts.translation.place({
 					text,
 					details
@@ -1699,7 +1689,7 @@
 		};
 		const attachAll = (scroller, items, comments) => {
 			if (!attached.size && !gifs.size && !translations.size) return;
-			keepReadingPlace(scroller, items, (beforeMove) => {
+			keepReadingPlace(scroller, (beforeMove) => {
 				const latest = mobileCommentsAnswer();
 				if (latest !== answer) {
 					if (attached.size) beforeMove();
